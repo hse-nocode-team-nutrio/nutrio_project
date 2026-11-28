@@ -1,0 +1,82 @@
+[
+  {
+    "name": "Овсяные хлопья, сухие",
+    "kcal": 379,
+    "protein": 13.15,
+    "fat": 6.52,
+    "carbs": 67.7,
+    "source": "https://fdc.nal.usda.gov/portal-data/external/173904"
+  },
+  {
+    "name": "Гречка, отварная",
+    "kcal": 92,
+    "protein": 3.38,
+    "fat": 0.62,
+    "carbs": 19.94,
+    "source": "https://fdc.nal.usda.gov/portal-data/external/170686"
+  },
+  {
+    "name": "Куриная грудка без кожи, запечённая",
+    "kcal": 165,
+    "protein": 31.02,
+    "fat": 3.57,
+    "carbs": 0,
+    "source": "https://fdc.nal.usda.gov/portal-data/external/171477"
+  },
+  {
+    "name": "Лосось атлантический, фермерский, запечённый",
+    "kcal": 206,
+    "protein": 22.1,
+    "fat": 12.35,
+    "carbs": 0,
+    "source": "https://fdc.nal.usda.gov/portal-data/external/175168"
+  },
+  {
+    "name": "Чечевица, отварная без соли",
+    "kcal": 116,
+    "protein": 9.02,
+    "fat": 0.38,
+    "carbs": 20.13,
+    "source": "https://fdc.nal.usda.gov/portal-data/external/172421"
+  },
+  {
+    "name": "Яйцо куриное, вкрутую",
+    "kcal": 155,
+    "protein": 12.58,
+    "fat": 10.61,
+    "carbs": 1.12,
+    "source": "https://fdc.nal.usda.gov/portal-data/external/173424"
+  },
+  {
+    "name": "Йогурт натуральный из цельного молока",
+    "kcal": 61,
+    "protein": 3.47,
+    "fat": 3.25,
+    "carbs": 4.66,
+    "source": "https://fdc.nal.usda.gov/portal-data/external/171284"
+  },
+  {
+    "name": "Брокколи, сырая",
+    "kcal": 34,
+    "protein": 2.82,
+    "fat": 0.37,
+    "carbs": 6.64,
+    "source": "https://fdc.nal.usda.gov/portal-data/external/170379"
+  },
+  {
+    "name": "Яблоко с кожурой, свежее",
+    "kcal": 52,
+    "protein": 0.26,
+    "fat": 0.17,
+    "carbs": 13.81,
+    "source": "https://fdc.nal.usda.gov/portal-data/external/171688"
+  },
+  {
+    "name": "Банан, свежий",
+    "kcal": 89,
+    "protein": 1.09,
+    "fat": 0.33,
+    "carbs": 22.84,
+    "source": "https://fdc.nal.usda.gov/portal-data/external/173944"
+  }
+]

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none" role="img" aria-labelledby="title">
+  <title id="title">Nutrio</title>
+  <rect width="40" height="40" rx="11" fill="#345440"/>
+  <g transform="translate(3.4 3) scale(.83)" fill="#E5EEC7">
+    <path d="M17 32.2C7 31.7 3 25.1 3.3 16c8.2.2 14.4 4.5 15.1 12.3-1.6-3.1-4.1-5.7-7.4-7.5 3.9 4.2 5.1 7.3 6 11.4Z"/>
+    <path d="M19.9 31.8c-2.3-14 4-23.6 17.2-26.7.5 13.1-4.4 21.2-14.9 24.9 1.7-5.9 4.1-10.8 8.1-16.1-5.1 4.8-8.1 10.3-10.4 17.9Z"/>
+  </g>
+</svg>

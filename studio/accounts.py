@@ -1,0 +1,226 @@
+from django.contrib.auth import authenticate, get_user_model, login, logout
+from django.contrib.auth.forms import PasswordResetForm, SetPasswordForm
+from django.contrib.auth.password_validation import validate_password
+from django.contrib.auth.tokens import default_token_generator
+from django.core.cache import cache
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+from django.utils.http import urlsafe_base64_decode
+
+from studio.models import Conversation, Notice, Profile
+from studio.services.common import Problem, body, choice, endpoint, event, iso_day, number, profile, title
+from studio.services.targets import estimate, manual
+
+User = get_user_model()
+GOALS = ("healthy", "lose", "gain")
+DIETS = ("Без специальных ограничений", "Вегетарианское", "Веганское", "Пескетарианское", "Другое")
+DEFAULT_PREFS = {"enabled": True, "motivation": True, "frequency": 2}
+
+
+def throttle(key, limit, seconds):
+    if cache.add(key, 1, seconds):
+        return
+    if cache.incr(key) > limit:
+        raise Problem("Слишком много запросов. Попробуйте позже.", 429)
+
+
+@endpoint("POST", public=True)
+def account(req, action):
+    d = body(req)
+    throttle(f"auth:{action}:{req.META.get('REMOTE_ADDR')}", 20, 600)
+    email = str(d.get("email", "")).strip().casefold()
+    password = str(d.get("password", ""))
+    if action == "register":
+        try:
+            validate_email(email)
+            name = title(d.get("name"), "Имя", 80)
+            if len(email) > 150 or password != d.get("confirm") or d.get("consent") is not True:
+                raise Problem("Проверьте email, подтверждение пароля и согласие.")
+            user = User(username=email, email=email, first_name=name)
+            validate_password(password, user)
+            with transaction.atomic():
+                user.set_password(password)
+                user.save()
+                Profile.objects.create(user=user, answers={"name": name}, consent_at=timezone.now())
+                event(user, "registration_completed")
+        except ValidationError as exc:
+            raise Problem(" ".join(exc.messages))
+        except IntegrityError:
+            raise Problem("Аккаунт с таким адресом уже существует.", 409)
+        login(req, user)
+    elif action == "login":
+        login_name = email if "@" in email else str(d.get("email", "")).strip()
+        user = authenticate(req, username=login_name, password=password)
+        if not user:
+            raise Problem("Проверьте адрес и пароль.", 400)
+        login(req, user)
+    elif action == "reset":
+        form = PasswordResetForm({"email": email})
+        if not form.is_valid():
+            raise Problem("Проверьте адрес почты.")
+        try:
+            form.save(
+                request=req,
+                subject_template_name="studio/reset_subject.txt",
+                email_template_name="studio/reset_email.txt",
+            )
+        except OSError:
+            raise Problem("Почта временно недоступна. Попробуйте позже.", 503)
+        return {"sent": True}
+    elif action == "password":
+        try:
+            user = User.objects.get(pk=urlsafe_base64_decode(d.get("uid", "")).decode())
+        except (ValueError, UnicodeError, User.DoesNotExist):
+            raise Problem("Ссылка недействительна.")
+        if not default_token_generator.check_token(user, str(d.get("token", ""))):
+            raise Problem("Срок действия ссылки истёк. Запросите новую.")
+        form = SetPasswordForm(user, {"new_password1": password, "new_password2": d.get("confirm")})
+        if not form.is_valid():
+            raise Problem(" ".join(str(x) for errors in form.errors.values() for x in errors))
+        form.save()
+        return {"next": "/login"}
+    elif action == "logout":
+        logout(req)
+        return {"next": "/"}
+    else:
+        raise Problem("Действие не найдено.", 404)
+    return {"next": "/dashboard" if profile(req.user).complete else "/onboarding"}
+
+
+def validated_strings(values):
+    if not isinstance(values, list) or len(values) > 100:
+        raise Problem("Проверьте список продуктов.")
+    return list(dict.fromkeys(title(v, "Название", 120) for v in values))
+
+
+def validate_step(step, d, existing):
+    if step == 1:
+        return {
+            "name": title(d.get("name"), "Имя", 80),
+            "age": number(d.get("age"), 18, 110, "Возраст", integer=True),
+            "sex": choice(d.get("sex"), ("male", "female", "unspecified")),
+        }
+    if step == 2:
+        return {
+            "height": number(d.get("height"), 100, 250, "Рост"),
+            "weight": number(d.get("weight"), 30, 350, "Вес"),
+        }
+    if step == 3:
+        return {"goal": choice(d.get("goal"), GOALS)}
+    if step == 4:
+        return {
+            "activity": number(d.get("activity"), 0, 4, "Активность", integer=True),
+            "meals": number(d["meals"], 1, 16, "Приёмы пищи", integer=True) if d.get("meals") else None,
+        }
+    if step in (5, 6):
+        key, other = ("likes", "dislikes") if step == 5 else ("dislikes", "likes")
+        values = validated_strings(d.get(key, []))
+        if {x.casefold() for x in values} & {x.casefold() for x in existing.get(other, [])}:
+            raise Problem("Продукт уже выбран в противоположном списке. Уточните предпочтение.")
+        return {key: values}
+    if step == 7:
+        return {
+            "allergens": validated_strings(d.get("allergens", [])),
+            "diet": choice(d.get("diet"), DIETS),
+            **cycle(d),
+        }
+    raise Problem("Шаг не найден.")
+
+
+def cycle(d):
+    if d.get("cycleEnabled") is not True:
+        return {"cycleEnabled": False, "cycleStart": None, "cycleLength": None}
+    start = iso_day(d.get("cycleStart"))
+    if start > timezone.localdate():
+        raise Problem("Начало цикла не может быть в будущем.")
+    return {
+        "cycleEnabled": True,
+        "cycleStart": start.isoformat(),
+        "cycleLength": number(d.get("cycleLength"), 10, 100, "Длительность", integer=True),
+    }
+
+
+def profile_data(p):
+    return {
+        "answers": p.answers,
+        "targets": p.targets,
+        "estimate": estimate(p.answers) if p.step >= 5 else {},
+        "step": p.step,
+        "complete": p.complete,
+        "preferences": {**DEFAULT_PREFS, **p.preferences},
+        "email": p.user.email,
+    }
+
+
+@endpoint("GET", "POST", onboarding=True)
+def personal(req):
+    p = profile(req.user)
+    if req.method == "GET":
+        return profile_data(p)
+    d = body(req)
+    with transaction.atomic():
+        p = Profile.objects.select_for_update().get(pk=p.pk)
+        action = d.get("action")
+        if action == "step":
+            step = number(d.get("step"), 1, 8, "Шаг", integer=True)
+            if step > p.step or p.complete:
+                raise Problem("Обновите страницу и продолжите с сохранённого шага.", 409)
+            if step < 8:
+                if step == p.step == 1:
+                    event(req.user, "onboarding_started")
+                p.answers.update(validate_step(step, d, p.answers))
+                p.step = max(p.step, step + 1)
+            else:
+                p.targets = manual(d.get("targets")) if d.get("manual") else estimate(p.answers)
+                if p.answers.get("goal") != "healthy" and not (
+                    d.get("manual") or d.get("useMaintenance") is True
+                ):
+                    p.targets = {}
+                p.complete = True
+                if p.targets:
+                    event(req.user, "nutrition_target_calculated")
+                event(req.user, "onboarding_completed")
+        elif not p.complete:
+            raise Problem("Завершите анкету.", 403)
+        elif action == "edit":
+            answers = dict(p.answers)
+            for step in range(1, 8):
+                # Preferences can be moved between lists in a single edit.
+                if step == 5:
+                    answers["dislikes"] = []
+                answers.update(validate_step(step, d, answers))
+            p.answers = answers
+            if d.get("targetMode") == "estimate":
+                p.targets = estimate(answers)
+                if p.targets:
+                    event(req.user, "nutrition_target_calculated")
+            elif d.get("targetMode") == "manual":
+                p.targets = manual(d.get("targets"))
+        elif action == "preferences":
+            enabled = d.get("enabled") is True
+            if p.preferences.get("enabled", True) and not enabled:
+                event(req.user, "agent_disabled")
+            p.preferences = {
+                "enabled": enabled,
+                "motivation": d.get("motivation") is True,
+                "frequency": number(d.get("frequency"), 1, 2, "Частота", integer=True),
+            }
+            p.answers.update(cycle(d))
+        elif action == "clear":
+            Conversation.objects.filter(user=req.user).delete()
+            Notice.objects.filter(user=req.user).delete()
+        elif action == "delete":
+            if not req.user.check_password(str(d.get("password", ""))):
+                raise Problem("Для удаления введите пароль аккаунта.")
+            user = req.user
+            logout(req)
+            user.delete()
+            return {"next": "/"}
+        else:
+            raise Problem("Неизвестное действие.")
+        p.save()
+        req.user.first_name = p.answers.get("name", req.user.first_name)
+        req.user.save(update_fields=["first_name"])
+    return profile_data(p)
