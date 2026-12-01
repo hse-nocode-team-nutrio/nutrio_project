@@ -1,6 +1,9 @@
 import os
 import secrets
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+from dotenv import load_dotenv
 
 from django.core.exceptions import ImproperlyConfigured
 
@@ -10,6 +13,7 @@ def project_env(name, default=None):
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
 DEBUG = project_env("MODE", "local") == "local"
 DATA_DIR = Path(project_env("DATA_DIR", BASE_DIR / ".local"))
 DATA_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -67,18 +71,44 @@ TEMPLATES = [
         },
     }
 ]
-database_file = DATA_DIR / "nutrio.sqlite3"
-legacy_database = DATA_DIR / "nutriplan.sqlite3"
-if not database_file.exists() and legacy_database.is_file():
-    database_file = legacy_database
-
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": database_file,
-        "OPTIONS": {"timeout": 10, "transaction_mode": "IMMEDIATE"},
+# If NUTRIO_DATABASE_URL is set, use PostgreSQL (e.g. Supabase).
+# Otherwise retain SQLite for zero-configuration local development.
+database_url = project_env("DATABASE_URL")
+if database_url:
+    parsed_database_url = urlparse(database_url)
+    if parsed_database_url.scheme not in ("postgres", "postgresql"):
+        raise ImproperlyConfigured("NUTRIO_DATABASE_URL must use postgresql://")
+    query = parse_qs(parsed_database_url.query)
+    database_options = {
+        key: values[-1]
+        for key, values in query.items()
+        if key in {"sslmode", "connect_timeout", "application_name"}
     }
-}
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": unquote(parsed_database_url.path.lstrip("/")),
+            "USER": unquote(parsed_database_url.username or ""),
+            "PASSWORD": unquote(parsed_database_url.password or ""),
+            "HOST": parsed_database_url.hostname or "",
+            "PORT": parsed_database_url.port or 5432,
+            "OPTIONS": database_options,
+            "CONN_MAX_AGE": 60,
+            "CONN_HEALTH_CHECKS": True,
+        }
+    }
+else:
+    database_file = DATA_DIR / "nutrio.sqlite3"
+    legacy_database = DATA_DIR / "nutriplan.sqlite3"
+    if not database_file.exists() and legacy_database.is_file():
+        database_file = legacy_database
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": database_file,
+            "OPTIONS": {"timeout": 10, "transaction_mode": "IMMEDIATE"},
+        }
+    }
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation." + name}
     for name in (
