@@ -1,82 +1,162 @@
+"""Распознавание еды по фото через внешний Vision-сервис.
+
+Используется OpenAI-совместимый формат «chat completions»: его понимают
+OpenRouter, Yandex AI Studio и многие другие сервисы. Поэтому сервис
+меняется только переменными окружения, без правки кода:
+
+    PHOTO_API_URL  — адрес, например https://openrouter.ai/api/v1/chat/completions
+    PHOTO_API_KEY  — ключ доступа, обязателен (передаётся как «Authorization: Bearer ...»)
+    PHOTO_MODEL    — модель, которая умеет работать с изображениями
+    PHOTO_TIMEOUT  — необязательно, сколько секунд ждать ответа (по умолчанию 60)
+
+Подробная инструкция: docs/photo-recognition.md
+"""
 
 import base64
 import json
 import os
+import re
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from studio.services.common import Problem
 
+NOT_CONFIGURED = "Сервис распознавания пока не подключён. Вы можете добавить ингредиенты вручную."
+MAX_RESPONSE = 512_000
 
-def recognize_image(image: bytes) -> dict:
-    """
-    Отправляет изображение во внешний Vision API.
+SYSTEM_PROMPT = """Ты — помощник приложения для подсчёта калорий. Тебе присылают фотографию.
+Определи, есть ли на ней еда, и оцени блюдо. Ответь ТОЛЬКО одним JSON-объектом без пояснений
+и без markdown. Строго такая структура:
 
-    Сервис должен принимать JSON с изображением в Base64
-    и возвращать JSON с результатом распознавания.
-    """
+{
+  "isFood": true,
+  "dishName": "Название блюда по-русски",
+  "estimated": true,
+  "warnings": ["Короткие предупреждения по-русски, например: вес оценён приблизительно"],
+  "totalWeightG": 350,
+  "calories": 520,
+  "proteinG": 30,
+  "fatG": 18,
+  "carbsG": 55,
+  "ingredients": [
+    {"name": "Ингредиент по-русски", "foodId": null, "weightG": 150,
+     "calories": 200, "proteinG": 10, "fatG": 5, "carbsG": 30}
+  ]
+}
 
-    api_url = os.getenv("PHOTO_API_URL", "").strip()
-    api_key = os.getenv("PHOTO_API_KEY", "").strip()
+Правила:
+- isFood и estimated — только true или false.
+- Все числа — обычные числа (не строки), без единиц измерения; неизвестное значение — null.
+- Калории и БЖУ указывай для указанного веса, а не на 100 г.
+- foodId всегда null.
+- Если еды на фото нет: isFood=false, dishName="", ingredients=[], warnings=[],
+  все числа null.
+"""
+
+USER_PROMPT = "Распознай еду на фотографии и верни JSON по схеме."
+
+
+def _settings():
+    url = os.getenv("PHOTO_API_URL", "").strip()
+    key = os.getenv("PHOTO_API_KEY", "").strip()
     model = os.getenv("PHOTO_MODEL", "").strip()
+    # Все реальные сервисы требуют ключ, поэтому без любой из трёх
+    # переменных считаем распознавание неподключённым.
+    if not url or not model or not key:
+        raise Problem(NOT_CONFIGURED, 503)
+    if not url.startswith("https://"):
+        raise Problem("Адрес сервиса распознавания должен начинаться с https://.", 503)
+    try:
+        timeout = float(os.getenv("PHOTO_TIMEOUT", "") or 60)
+    except ValueError:
+        timeout = 60.0
+    return url, key, model, timeout
 
-    if not api_url.startswith("https://"):
-        raise Problem("Не настроен защищённый адрес Vision API.", 503)
 
-    if not model:
-        raise Problem("Не указана модель распознавания PHOTO_MODEL.", 503)
-
-    encoded_image = base64.b64encode(image).decode("ascii")
-
-    payload = {
+def build_payload(image: bytes, model: str) -> dict:
+    """Тело запроса в OpenAI-совместимом формате. image — JPEG из photo.clean_photo()."""
+    data_uri = "data:image/jpeg;base64," + base64.b64encode(image).decode("ascii")
+    return {
         "model": model,
-        "image": encoded_image,
-        "prompt": (
-            "Распознай еду на фотографии. Определи название блюда, "
-            "ингредиенты, примерный вес и пищевую ценность. "
-            "Верни только JSON с полями dishName, isFood, estimated, "
-            "warnings, totalWeightG, calories, proteinG, fatG, "
-            "carbsG, ingredients. Все значения КБЖУ должны относиться "
-            "к указанному весу. Оценки приблизительные."
-        ),
+        "temperature": 0.2,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": USER_PROMPT},
+                    {"type": "image_url", "image_url": {"url": data_uri}},
+                ],
+            },
+        ],
     }
 
+
+def parse_answer(reply) -> dict:
+    """Достаёт JSON распознавания из ответа сервиса (choices[0].message.content)."""
+    try:
+        content = reply["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        raise Problem("Сервис распознавания вернул ответ неожиданного формата.", 502)
+    if isinstance(content, list):  # некоторые сервисы отдают список частей
+        content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
+    if not isinstance(content, str):
+        raise Problem("Сервис распознавания вернул ответ неожиданного формата.", 502)
+    text = content.strip()
+    # Модели иногда оборачивают JSON в ```json ... ``` или добавляют слова вокруг.
+    fenced = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
+    if fenced:
+        text = fenced.group(1).strip()
+    if not text.startswith("{"):
+        start, end = text.find("{"), text.rfind("}")
+        if start != -1 and end > start:
+            text = text[start : end + 1]
+    try:
+        result = json.loads(text)
+    except ValueError:
+        raise Problem("Сервис распознавания вернул некорректный JSON.", 502)
+    if not isinstance(result, dict):
+        raise Problem("Сервис распознавания вернул некорректный JSON.", 502)
+    return result
+
+
+def recognize_image(image: bytes) -> dict:
+    """Отправляет фото во внешний сервис и возвращает словарь для photo.validate_result()."""
+    url, key, model, timeout = _settings()
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json",
+        "Authorization": f"Bearer {key}",
     }
-
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-
     request = Request(
-        api_url,
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        url,
+        data=json.dumps(build_payload(image, model), ensure_ascii=False).encode("utf-8"),
         headers=headers,
         method="POST",
     )
-
     try:
-        with urlopen(request, timeout=60) as response:
-            raw = response.read(512001)
-
-        if len(raw) > 512000:
-            raise Problem("Ответ Vision API слишком большой.", 502)
-
-        result = json.loads(raw)
-
-        if not isinstance(result, dict):
-            raise Problem("Vision API вернул некорректный ответ.", 502)
-
-        return result
-
+        with urlopen(request, timeout=timeout) as response:
+            raw = response.read(MAX_RESPONSE + 1)
     except HTTPError as error:
         if error.code == 429:
-            raise Problem("Превышен лимит запросов Vision API.", 429)
-        raise Problem("Vision API не смог обработать фотографию.", 502)
-
+            raise Problem("Превышен лимит запросов к сервису распознавания. Попробуйте позже.", 429)
+        if error.code in (401, 403):
+            try:
+                details = error.read(2000).decode("utf-8", "replace").lower()
+            except Exception:
+                details = ""
+            if "region" in details or "location" in details or "country" in details:
+                raise Problem("Сервис распознавания недоступен из региона сервера.", 502)
+            raise Problem("Сервис распознавания отклонил ключ доступа. Проверьте PHOTO_API_KEY.", 502)
+        raise Problem("Сервис распознавания не смог обработать фотографию.", 502)
     except (URLError, TimeoutError, OSError):
-        raise Problem("Vision API временно недоступен.", 502)
+        raise Problem("Сервис распознавания временно недоступен. Повторите запрос.", 502)
 
+    if len(raw) > MAX_RESPONSE:
+        raise Problem("Ответ сервиса распознавания слишком большой.", 502)
+    try:
+        reply = json.loads(raw)
     except (ValueError, UnicodeError):
-        raise Problem("Vision API вернул некорректный JSON.", 502)
+        raise Problem("Сервис распознавания вернул некорректный JSON.", 502)
+    return parse_answer(reply)
