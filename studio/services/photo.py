@@ -1,11 +1,10 @@
 import io
-import os
 import warnings
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from studio.services.common import Problem, number, title
-from studio.services.providers import send
+from studio.services.vision import recognize_image
 
 FORMATS = {"JPEG": "image/jpeg", "PNG": "image/png", "WEBP": "image/webp"}
 FIELDS = ("calories", "proteinG", "fatG", "carbsG")
@@ -86,6 +85,5 @@ def validate_result(data):
 
 
 def recognize(image):
-    if not os.getenv("PHOTO_API_URL"):
-        raise Problem("Сервис распознавания пока не подключён. Вы можете добавить ингредиенты вручную.", 503)
-    return validate_result(send("PHOTO_API", image, "image/jpeg"))
+    result = recognize_image(image)
+    return validate_result(result)
