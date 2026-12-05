@@ -1245,3 +1245,9 @@ dialog h2 {
 .favorite-toggle[aria-pressed="true"] { color: var(--deep); background: #d7e3ca; }
 .iconbtn[aria-pressed="true"] { --heart-fill: currentColor; }
 .meal > .between { flex-wrap: wrap; gap: .6rem; }
+
+.landing-feature { border-top: 1px solid var(--line); padding: 1rem 0 0; }
+.landing-feature h3 { margin: 0 0 .4rem; }
+.landing-feature p { margin: 0; color: var(--muted); max-width: 62ch; }
+.meal-heading { display: flex; align-items: center; gap: .4rem; }
+.meal-heading h3 { overflow-wrap: anywhere; }

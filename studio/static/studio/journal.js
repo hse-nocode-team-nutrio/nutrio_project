@@ -132,7 +132,7 @@ function mealList(d) {
         totals = Object.fromEntries(
           keys.map((n) => [n, logs.reduce((s, r) => s + r.totals[n], 0)]),
         );
-      return `<section class="meal"><div class="between"><div><h3>${e(meal)}</h3>${logs.length ? `<small class="muted">${nutrients(totals)}</small>` : ""}</div><div class="actions">${Object.hasOwn(meals, k) ? `<button type="button" class="btn outline small" data-recipes-for="${e(k)}">Из моих блюд</button>${link("/calculator?" + new URLSearchParams({ date: d.day, meal: k }), "Ингредиенты", "soft small", "plus")}` : ""}</div></div>${logs.length ? logs.map((l) => `<div class="list-item"><div class="line"><div><strong>${e(l.name)}</strong><small>${l.weight ? fmt(l.weight * l.amount) + " г" : fmt(l.amount) + " порц."} · ${e(methodLabel[l.method])} · ${e(l.time)}</small><small>${nutrients(l.totals)}</small></div><button class="iconbtn" data-edit="${l.id}" aria-label="Изменить ${e(l.name)}">${icon("edit")}</button></div><div class="actions"><button data-copy="${l.id}" class="textbtn">Копировать</button><button data-delete="${l.id}" class="textbtn">Удалить</button></div></div>`).join("") : '<p class="hint">Записей пока нет</p>'}</section>`;
+      return `<section class="meal"><div class="between"><div><div class="meal-heading"><h3>${e(meal)}</h3><button type="button" class="iconbtn" data-rename-meal="${e(k)}" aria-label="Переименовать: ${e(meal)}" title="Переименовать">${icon("edit")}</button></div>${logs.length ? `<small class="muted">${nutrients(totals)}</small>` : ""}</div><div class="actions">${Object.hasOwn(meals, k) ? `<button type="button" class="btn outline small" data-recipes-for="${e(k)}">Из моих блюд</button>${link("/calculator?" + new URLSearchParams({ date: d.day, meal: k }), "Ингредиенты", "soft small", "plus")}` : ""}</div></div>${logs.length ? logs.map((l) => `<div class="list-item"><div class="line"><div><strong>${e(l.name)}</strong><small>${l.weight ? fmt(l.weight * l.amount) + " г" : fmt(l.amount) + " порц."} · ${e(methodLabel[l.method])} · ${e(l.time)}</small><small>${nutrients(l.totals)}</small></div><button class="iconbtn" data-edit="${l.id}" aria-label="Изменить ${e(l.name)}">${icon("edit")}</button></div><div class="actions"><button data-copy="${l.id}" class="textbtn">Копировать</button><button data-delete="${l.id}" class="textbtn">Удалить</button></div></div>`).join("") : '<p class="hint">Записей пока нет</p>'}</section>`;
     })
     .join("")}</section>`;
 }
@@ -143,7 +143,7 @@ export async function journal() {
       api("/api/profile"),
     ]);
   const dash = page === "dashboard";
-  root.innerHTML = `${head(dash ? "Здравствуйте, " + (p.answers.name || "друг") + "!" : "Дневник питания", dash ? "Посмотрим, какие блюда вы записали." : "Ваши блюда и порции по дням.", ds(day, { weekday: "long", day: "numeric", month: "long" }))}<div class="stack-lg">${dayNav(day)}${
+  root.innerHTML = `${head(dash ? "Здравствуйте, " + (p.answers.name || "друг") + "!" : "Дневник питания", dash ? "Питайтесь с заботой о себе." : "Ваши блюда и порции по дням.", ds(day, { weekday: "long", day: "numeric", month: "long" }))}<div class="stack-lg">${dayNav(day)}${
     dash
       ? `<div class="split">${balance(d)}${chart(d.week)}</div><div class="actions-grid">${[
           [
@@ -202,8 +202,21 @@ export async function journal() {
       } catch (ex) { list.textContent = ex.message; }
     };
   });
+  $$("[data-rename-meal]", root).forEach(button => {
+    button.onclick = () => {
+      const key = button.dataset.renameMeal;
+      const dialog = modal("Переименовать приём пищи", `<form class="stack">${field("name", "Название приёма пищи", d.meals[key], "text", 'required maxlength="60"')}${errors}${submit("Сохранить")}</form>`);
+      const input = $("[name=name]", dialog);
+      input.focus();
+      input.select();
+      formSubmit($("form", dialog), async data => {
+        await api("/api/profile", {action: "renameMeal", meal: key, name: data.name});
+        location.reload();
+      });
+    };
+  });
   $("#meal-count").onclick = () => {
-    const dlg = modal("Приёмы пищи в день", `<form class="stack">${field("meals", "Количество", p.answers.meals || 4, "number", 'required min="1" max="16" step="1"')}<small>Настройка действует для всего дневника. Приёмы с записями останутся видны.</small>${errors}${submit("Сохранить")}</form>`);
+    const dlg = modal("Приёмы пищи в день", `<form class="stack">${field("meals", "Количество", p.answers.meals || 4, "number", 'required min="1" max="16" step="1"')}${errors}${submit("Сохранить")}</form>`);
     formSubmit($("form", dlg), async data => {
       await api("/api/profile", {action: "meals", meals: data.meals});
       location.reload();

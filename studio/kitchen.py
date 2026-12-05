@@ -255,7 +255,6 @@ def day_data(user, day):
         for record in Log.objects.filter(user=user, day__range=(start, day)).order_by("created")
     ]
     today = [r for r in logs if r["day"] == day.isoformat()]
-    active_meals = meal_options(profile(user).answers)
     recorded_meals = {r["meal"] for r in today}
     week = []
     for n in range(7):
@@ -268,7 +267,7 @@ def day_data(user, day):
         "totals": sum_rows([r["totals"] for r in today]),
         "week": week,
         "targets": profile(user).targets,
-        "meals": {k: v for k, v in MEAL_LABELS.items() if k in active_meals or k in recorded_meals},
+        "meals": meal_options(profile(user).answers, recorded_meals),
     }
 
 

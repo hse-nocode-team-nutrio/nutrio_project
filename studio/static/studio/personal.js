@@ -20,8 +20,6 @@ import {
   diets,
   allergens,
   same,
-  cycleFields,
-  bindCycle,
   goalsFields,
   goalValues,
   metrics,
@@ -250,7 +248,7 @@ export async function onboarding() {
         content = preferencePicker();
         break;
       case 7:
-        content = `<div class="form-grid">${allergens.map((v, i) => check("all" + i, v, a.allergens?.includes(v))).join("")}</div>${check("noAllergy", "Нет известных аллергий", a.allergens?.length === 0)}${field("other", "Другие аллергены через запятую", (a.allergens || []).filter((x) => !allergens.includes(x)).join(", "))}${diet}${a.sex === "female" ? cycleFields(a) : ""}`;
+        content = `<div class="form-grid">${allergens.map((v, i) => check("all" + i, v, a.allergens?.includes(v))).join("")}</div>${check("noAllergy", "Нет известных аллергий", a.allergens?.length === 0)}${field("other", "Другие аллергены через запятую", (a.allergens || []).filter((x) => !allergens.includes(x)).join(", "))}${diet}`;
         break;
       case 8:
         content = `<p><b>${e(a.name)}</b> · ${e(goalLabels[a.goal])}</p><p>Любимые продукты: ${e(a.likes?.join(", ") || "не указаны")}<br>Ограничения: ${e(a.allergens?.join(", ") || "не указаны")} · ${e(a.diet)}</p>${p.estimate.kcal ? metrics(p.estimate) : '<p class="warn">Для указанных параметров нет общей оценки. Можно оставить цели пустыми или ввести ориентиры, согласованные со специалистом.</p>'}${p.estimate.kcal ? `<p class="hint">Расход в покое ${p.estimate.bmr} ккал. Ориентир поддержания — ${p.estimate.kcal} ккал/сут. Изменение веса требует индивидуальной цели.</p>` : ""}${a.goal !== "healthy" && p.estimate.kcal ? check("useMaintenance", "Использовать оценку поддержания как временный ориентир") : ""}${check("manual", "Задать индивидуальные ориентиры")}<div id="own-targets" hidden>${goalsFields(p.estimate)}</div>`;
@@ -267,7 +265,6 @@ export async function onboarding() {
         show();
       };
     if (step === 7) {
-      bindCycle(root);
       $("[name=noAllergy]").onchange = (ev) => {
         if (ev.target.checked) {
           allergens.forEach(
@@ -294,7 +291,6 @@ export async function onboarding() {
           ...allergens.filter((_, i) => d["all" + i]),
           ...splitList(d.other),
         ];
-        d.cycleEnabled = d.cycleEnabled === "on";
       }
       d.manual = d.manual === "on";
       d.useMaintenance = d.useMaintenance === "on";
@@ -331,15 +327,13 @@ export async function personal() {
         [2, "До двух в день"],
       ],
       prefs.frequency,
-    )}<hr class="divider"><h3>Индивидуальные рекомендации</h3>${cycleFields(a)}${errors}${submit("Сохранить настройки")}</form><section class="card stack"><h2>Конфиденциальность</h2><p>Фото обрабатывается для одного запроса. В аналитике хранятся только типы событий.</p>${btn("clear", "Очистить историю Nutrio")}${btn("logout", "Выйти из аккаунта", "outline", "logout")}${btn("delete", "Удалить аккаунт", "danger")}${$("#sidenav")?.dataset.analytics ? link("/admin/analytics", "Продуктовая аналитика", "ghost") : ""}</section></div>`;
-    bindCycle(root);
+    )}${errors}${submit("Сохранить настройки")}</form><section class="card stack"><h2>Конфиденциальность</h2><p>Фото обрабатывается для одного запроса. В аналитике хранятся только типы событий.</p>${btn("clear", "Очистить историю Nutrio")}${btn("logout", "Выйти из аккаунта", "outline", "logout")}${btn("delete", "Удалить аккаунт", "danger")}${$("#sidenav")?.dataset.analytics ? link("/admin/analytics", "Продуктовая аналитика", "ghost") : ""}</section></div>`;
     formSubmit($("form", root), async (d) => {
       await api("/api/profile", {
         ...d,
         action: "preferences",
         enabled: !!d.enabled,
         motivation: !!d.motivation,
-        cycleEnabled: !!d.cycleEnabled,
       });
       toast("Настройки сохранены");
     });

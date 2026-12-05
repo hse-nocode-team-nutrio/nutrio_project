@@ -70,6 +70,26 @@ class NutrioV2Tests(TestCase):
                            "id": saved["id"], "revision": saved["revision"], "amount": 2})
         self.assertEqual(edited.json()["log"]["totals"]["kcal"], 70)
 
+    def test_personal_meal_name_survives_count_change_and_keeps_old_entry(self):
+        day = "2026-12-01"
+        self.post("/api/profile", action="meals", meals=5)
+        entry = self.post("/api/diary", requestId=str(uuid4()), day=day, meal="meal5", amount=1,
+                          name="Овощи", ingredients=[{"foodId": self.broccoli.pk, "grams": 100}]).json()["log"]
+        label = "После тренировки"
+        self.assertEqual(self.post("/api/profile", action="renameMeal", meal="meal5", name=label).status_code, 200)
+        for key, name in (("meal5", "  "), ("meal5", "а" * 61), ("unknown", label)):
+            self.assertEqual(self.post("/api/profile", action="renameMeal", meal=key, name=name).status_code, 400)
+        self.post("/api/profile", action="meals", meals=2)
+        diary = self.client.get("/api/diary", {"date": day}).json()
+        self.assertEqual(diary["meals"]["meal5"], label)
+        self.assertEqual(diary["logs"][0]["id"], entry["id"])
+        self.post("/api/profile", action="meals", meals=5)
+        self.assertEqual(self.client.get("/calculator").context["meal_options"]["meal5"], label)
+        other = get_user_model().objects.create_user("other-diary")
+        Profile.objects.create(user=other, complete=True, answers={"meals": 5})
+        self.client.force_login(other)
+        self.assertEqual(self.client.get("/api/diary").json()["meals"]["meal5"], "Приём пищи 5")
+
     def test_avatar_is_validated_resized_and_private(self):
         url = "/api/profile/avatar"
         self.assertEqual(self.client.post(url + "/upload", {"image": image_upload()}).status_code, 200)

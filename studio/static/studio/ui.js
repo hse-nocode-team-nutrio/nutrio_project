@@ -200,16 +200,6 @@ export const same = (v) => v.map((x) => [x, x]);
 export function check(name, label, on = false) {
   return `<label class="check"><input type="checkbox" name="${name}" ${on ? "checked" : ""}>${e(label)}</label>`;
 }
-export function cycleFields(a) {
-  return `<div class="stack">${check("cycleEnabled", "Учитывать менструальный цикл", a.cycleEnabled)}<div class="form-grid" data-cycle ${a.cycleEnabled ? "" : "hidden"}>${field("cycleStart", "Начало последней менструации", a.cycleStart, "date", `max="${today}"`)}${field("cycleLength", "Средняя длина цикла, дней", a.cycleLength, "number", 'min="10" max="100"')}</div><small class="muted">Добровольно. При отключении даты удаляются. Ориентир калорий сохраняется.</small></div>`;
-}
-export function bindCycle(container) {
-  const toggle = $("[name=cycleEnabled]", container);
-  if (toggle)
-    toggle.onchange = () => {
-      $("[data-cycle]", container).hidden = !toggle.checked;
-    };
-}
 export function goalsFields(targets) {
   return `<div class="form-grid">${keys.map((k, i) => field(k, labels[i] + (i ? ", г" : ", ккал"), targets?.[k] ?? "", "number", 'min="1" step="any"')).join("")}</div>`;
 }
