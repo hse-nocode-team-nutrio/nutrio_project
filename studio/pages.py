@@ -4,6 +4,7 @@ from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET
 
+from studio.meals import meal_options
 from studio.models import Activity
 from studio.services.common import event, profile
 
@@ -57,6 +58,7 @@ def screen(req, page="home", **kwargs):
             "title": TITLES[page],
             "public": page in PUBLIC,
             "workspace": page not in PUBLIC | {"onboarding"},
+            "meal_options": meal_options(profile(req.user).answers) if logged else {},
             "today": timezone.localdate().isoformat(),
         },
     )

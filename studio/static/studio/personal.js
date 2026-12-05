@@ -1,3 +1,4 @@
+import { favoriteButton, favoritesPicker } from "./favorites.js";
 import {
   $,
   $$,
@@ -106,7 +107,7 @@ function physical(a) {
   return `<div class="form-grid">${field("height", "Рост, см", a.height, "number", 'required min="100" max="250" step="0.1"')}${field("weight", "Вес, кг", a.weight, "number", 'required min="30" max="350" step="0.1"')}</div>`;
 }
 function preferencePicker() {
-  return `<div class="stack"><div class="chips" id="picked"></div>${field("search", "Поиск по каталогу", "", "search", 'autocomplete="off"')}${select("prefCategory", "Категория", [["", "Все категории"]], "")}<div class="actions">${btn("own-pref", "Добавить своё название", "soft small")}</div><div id="pref-options" class="chips"></div>${btn("more-pref", "Ещё продукты", "outline small")}</div>`;
+  return `<div class="stack"><div class="stack" id="pref-pinned" hidden></div><div class="chips" id="picked"></div>${field("search", "Поиск по каталогу", "", "search", 'autocomplete="off"')}${select("prefCategory", "Категория", [["", "Все категории"]], "")}<div class="actions">${btn("own-pref", "Добавить своё название", "soft small")}</div><div id="pref-options" class="chips"></div>${btn("more-pref", "Ещё продукты", "outline small")}</div>`;
 }
 async function bindPicker(selection) {
   let pageNo = 1,
@@ -132,6 +133,14 @@ async function bindPicker(selection) {
       b.setAttribute("aria-pressed", String(selection.has(b.dataset.pick))),
     );
   }
+  function toggle(value) {
+    selection.has(value) ? selection.delete(value) : selection.add(value);
+    draw();
+  }
+  await favoritesPicker($("#pref-pinned"), f => toggle(f.name), () => {
+    pageNo = 1;
+    return search();
+  });
   async function search(append = false) {
     const n = ++seq;
     const result = await api(
@@ -149,7 +158,7 @@ async function bindPicker(selection) {
     const html = result.foods
       .map(
         (f) =>
-          `<button class="btn selectable small" type="button" data-pick="${e(f.name)}">${icon("leaf")}${e(f.name)}</button>`,
+          `<span class="row"><button class="btn selectable small" type="button" data-pick="${e(f.name)}">${icon("leaf")}${e(f.name)}</button>${favoriteButton(f.id, f.name, f.favorite)}</span>`,
       )
       .join("");
     if (append) $("#pref-options").insertAdjacentHTML("beforeend", html);
@@ -159,8 +168,7 @@ async function bindPicker(selection) {
       (b) =>
         (b.onclick = () => {
           const v = b.dataset.pick;
-          selection.has(v) ? selection.delete(v) : selection.add(v);
-          draw();
+          toggle(v);
         }),
     );
     draw();
@@ -358,12 +366,12 @@ export async function personal() {
     };
     return;
   }
-  root.innerHTML = `${head("Личный профиль", p.email)}<div class="split"><form class="card stack"><h2>Анкета</h2>${basics(a)}${physical(a)}${select("goal", "Цель питания", Object.entries(goalLabels), a.goal)}${select(
+  root.innerHTML = `${head("Личный профиль", p.email)}<section class="card avatar-editor"><span class="avatar">${p.hasAvatar ? '<img src="/api/profile/avatar" alt="Фото профиля">' : e((a.name || "Я").slice(0, 1))}</span><div>${btn("choose-avatar", p.hasAvatar ? "Заменить фото профиля" : "Добавить фото профиля", "outline small", "upload")}<input type="file" id="avatar-file" accept="image/jpeg,image/png,image/webp" hidden><small>JPEG, PNG или WebP · до 8 МБ</small></div></section><div class="split"><form class="card stack"><h2>Анкета</h2>${basics(a)}${physical(a)}${select("goal", "Цель питания", Object.entries(goalLabels), a.goal)}${select(
     "activity",
     "Уровень активности",
     activityLabels.map((v, i) => [i, v]),
     a.activity,
-  )}${field("meals", "Приёмов пищи в день", a.meals, "number", 'min="1" max="16"')}${listField("likes", "Любимые продукты", a.likes)}${listField("dislikes", "Нелюбимые продукты", a.dislikes)}${listField("allergens", "Аллергены", a.allergens)}${select("diet", "Тип питания", same(diets), a.diet)}${select(
+  )}${field("meals", "Приёмов пищи в день", a.meals, "number", 'min="1" max="16"')}<fieldset><legend>Любимые продукты</legend>${preferencePicker()}</fieldset>${listField("dislikes", "Нелюбимые продукты", a.dislikes)}${listField("allergens", "Аллергены", a.allergens)}${select("diet", "Тип питания", same(diets), a.diet)}${select(
     "targetMode",
     "После изменения параметров",
     [
@@ -373,6 +381,30 @@ export async function personal() {
     ],
     "keep",
   )}<div id="own-targets" hidden>${goalsFields(p.targets)}</div>${errors}${submit("Сохранить профиль")}</form><div class="stack"><section class="card stack"><h2>Мои ориентиры</h2>${metrics(p.targets)}${link("/foods?tab=recipes", "Мои блюда")} ${link("/settings", "Открыть настройки")}</section></div></div>`;
+  const liked = new Set(a.likes || []);
+  await bindPicker(liked);
+  $("#choose-avatar").onclick = () => $("#avatar-file").click();
+  $("#avatar-file").onchange = async ev => {
+    const file = ev.target.files[0];
+    if (!file) return;
+    const button = $("#choose-avatar");
+    button.disabled = true;
+    try {
+      if (file.size > 8 * 1024 * 1024) throw Error("Выберите фото до 8 МБ.");
+      const data = new FormData();
+      data.append("image", file);
+      await api("/api/profile/avatar/upload", data);
+      $$(".avatar").forEach(box => {
+        const img = new Image();
+        img.src = "/api/profile/avatar?t=" + Date.now();
+        img.alt = "Фото профиля";
+        box.replaceChildren(img);
+      });
+      button.textContent = "Заменить фото профиля";
+      toast("Фото профиля сохранено");
+    } catch (ex) { toast(ex.message); }
+    finally { button.disabled = false; ev.target.value = ""; }
+  };
   $("[name=targetMode]").onchange = (ev) =>
     ($("#own-targets").hidden = ev.target.value !== "manual");
   formSubmit($("form", root), async (d) => {
@@ -380,7 +412,7 @@ export async function personal() {
       ...a,
       ...d,
       action: "edit",
-      likes: lines(d.likes),
+      likes: [...liked],
       dislikes: lines(d.dislikes),
       allergens: lines(d.allergens),
       targets: goalValues(d),

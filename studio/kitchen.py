@@ -6,7 +6,8 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
 from nutrition.forms import LabelForm
-from nutrition.models import Entry, Favorite, Food
+from nutrition.models import Favorite, Food
+from studio.meals import MEAL_LABELS, meal_options
 from studio.models import FoodDetail, Log, Recipe
 from studio.services.common import (
     Problem,
@@ -37,7 +38,6 @@ CATEGORIES = (
     "Десерты",
     "Другие продукты",
 )
-MEALS = dict(Entry.Meal.choices)
 
 
 def normalized(s):
@@ -72,9 +72,11 @@ def food_dict(f):
 def catalog(req):
     foods = Food.available(req.user).select_related("detail")
     if req.method == "GET":
+        foods = foods.annotate(fav=Exists(Favorite.objects.filter(user=req.user, food_id=OuterRef("pk"))))
+        if req.GET.get("filter") == "pinned":
+            return {"foods": [food_dict(f) for f in foods.filter(fav=True).order_by("name", "pk")]}
         if req.GET.get("id"):
             return food_dict(get_object_or_404(foods, pk=valid_id(req.GET["id"])))
-        foods = foods.annotate(fav=Exists(Favorite.objects.filter(user=req.user, food_id=OuterRef("pk"))))
         q = normalized(req.GET.get("q", "").strip())[:120]
         if q:
             foods = foods.filter(Q(detail__search_text__contains=q) | Q(name__icontains=q))
@@ -89,7 +91,7 @@ def catalog(req):
                 for row in log.ingredients
             }
             foods = foods.filter(pk__in=[i for i in recent if i])
-        page = Paginator(foods.order_by("name"), 18).get_page(req.GET.get("page"))
+        page = Paginator(foods.order_by("-fav", "name", "pk"), 18).get_page(req.GET.get("page"))
         return {
             "foods": [food_dict(f) for f in page],
             "categories": CATEGORIES,
@@ -110,14 +112,18 @@ def catalog(req):
         form = LabelForm(d)
         if not form.is_valid():
             raise Problem(" ".join(str(msg) for errors in form.errors.values() for msg in errors))
-        if foods.filter(owner=req.user, name=form.cleaned_data["name"]).exists():
-            raise Problem("У вас уже есть продукт с таким названием.")
-        f = form.save(commit=False)
-        f.owner = req.user
-        f.save()
-        FoodDetail.objects.create(
-            food=f, category=choice(d.get("category"), CATEGORIES), search_text=normalized(f.name)
-        )
+        name = form.cleaned_data["name"]
+        values = {k: form.cleaned_data[k] for k in KEYS}
+        category = choice(d.get("category"), CATEGORIES)
+        f, created = Food.objects.get_or_create(owner=req.user, name=name, defaults=values)
+        pin = d.get("action") == "pinIngredient"
+        if not created and (not pin or any(getattr(f, k) != v for k, v in values.items())):
+            raise Problem("У вас уже есть продукт с таким названием. Укажите другое название.")
+        if created:
+            FoodDetail.objects.create(food=f, category=category, search_text=normalized(f.name))
+        if pin:
+            Favorite.objects.get_or_create(user=req.user, food=f)
+            f.fav = True
         return food_dict(f)
 
     return once(req, d, save)
@@ -249,6 +255,8 @@ def day_data(user, day):
         for record in Log.objects.filter(user=user, day__range=(start, day)).order_by("created")
     ]
     today = [r for r in logs if r["day"] == day.isoformat()]
+    active_meals = meal_options(profile(user).answers)
+    recorded_meals = {r["meal"] for r in today}
     week = []
     for n in range(7):
         key = (start + timedelta(days=n)).isoformat()
@@ -260,7 +268,7 @@ def day_data(user, day):
         "totals": sum_rows([r["totals"] for r in today]),
         "week": week,
         "targets": profile(user).targets,
-        "meals": MEALS,
+        "meals": {k: v for k, v in MEAL_LABELS.items() if k in active_meals or k in recorded_meals},
     }
 
 
@@ -316,7 +324,10 @@ def diary(req):
                 )
         else:
             raise Problem("Неизвестное действие.")
-        log.day, log.meal = iso_day(d.get("day")), choice(d.get("meal"), MEALS)
+        allowed = meal_options(profile(req.user).answers)
+        if action in ("edit", "copy") and log.meal in MEAL_LABELS:
+            allowed[log.meal] = MEAL_LABELS[log.meal]
+        log.day, log.meal = iso_day(d.get("day")), choice(d.get("meal"), allowed)
         log.amount = number(d.get("amount"), 0.001, 10000, "Количество порций")
         log.save()
         event(req.user, "food_log_updated" if action == "edit" else "food_log_saved")

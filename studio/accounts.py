@@ -9,6 +9,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.http import urlsafe_base64_decode
 
+from nutrition.models import Favorite, Food
 from studio.models import Conversation, Notice, Profile
 from studio.services.common import Problem, body, choice, endpoint, event, iso_day, number, profile, title
 from studio.services.targets import estimate, manual
@@ -151,6 +152,7 @@ def profile_data(p):
         "complete": p.complete,
         "preferences": {**DEFAULT_PREFS, **p.preferences},
         "email": p.user.email,
+        "hasAvatar": bool(p.avatar),
     }
 
 
@@ -162,6 +164,7 @@ def personal(req):
     d = body(req)
     with transaction.atomic():
         p = Profile.objects.select_for_update().get(pk=p.pk)
+        previous_likes = set(p.answers.get("likes", []))
         action = d.get("action")
         if action == "step":
             step = number(d.get("step"), 1, 8, "Шаг", integer=True)
@@ -184,6 +187,8 @@ def personal(req):
                 event(req.user, "onboarding_completed")
         elif not p.complete:
             raise Problem("Завершите анкету.", 403)
+        elif action == "meals":
+            p.answers["meals"] = number(d.get("meals"), 1, 16, "Приёмы пищи", integer=True)
         elif action == "edit":
             answers = dict(p.answers)
             for step in range(1, 8):
@@ -220,6 +225,12 @@ def personal(req):
             return {"next": "/"}
         else:
             raise Problem("Неизвестное действие.")
+        added_likes = set(p.answers.get("likes", [])) - previous_likes
+        if added_likes:
+            foods = Food.available(req.user).filter(name__in=added_likes)
+            Favorite.objects.bulk_create(
+                [Favorite(user=req.user, food=f) for f in foods], ignore_conflicts=True
+            )
         p.save()
         req.user.first_name = p.answers.get("name", req.user.first_name)
         req.user.save(update_fields=["first_name"])

@@ -12,6 +12,7 @@ class Profile(models.Model):
     user = models.OneToOneField(USER, on_delete=models.CASCADE, related_name="wellness")
     step = models.PositiveSmallIntegerField(default=1)
     complete = models.BooleanField(default=False)
+    avatar = models.BinaryField(default=bytes, blank=True)
     answers = models.JSONField(default=dict)
     targets = models.JSONField(default=dict)
     preferences = models.JSONField(default=dict)

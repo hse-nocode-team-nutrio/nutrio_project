@@ -1236,3 +1236,12 @@ dialog h2 {
     flex: none;
   }
 }
+
+.avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+.avatar-editor { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; }
+.avatar-editor .avatar { width: 60px; height: 60px; }
+.avatar-editor small { display: block; margin-top: .35rem; }
+.development-note { border-left: 3px solid var(--green); padding: .6rem 1rem; background: var(--sage); }
+.favorite-toggle[aria-pressed="true"] { color: var(--deep); background: #d7e3ca; }
+.iconbtn[aria-pressed="true"] { --heart-fill: currentColor; }
+.meal > .between { flex-wrap: wrap; gap: .6rem; }

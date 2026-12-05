@@ -6,12 +6,7 @@ export const today = document.body.dataset.today;
 export const params = new URLSearchParams(location.search);
 export const keys = ["kcal", "protein", "fat", "carbs"];
 export const labels = ["Энергия", "Белки", "Жиры", "Углеводы"];
-export const meals = {
-  breakfast: "Завтрак",
-  lunch: "Обед",
-  dinner: "Ужин",
-  snack: "Перекус",
-};
+export const meals = JSON.parse($("#meal-options").textContent);
 export const e = (v) =>
   String(v ?? "").replace(
     /[&<>"']/g,

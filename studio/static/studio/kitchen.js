@@ -1,3 +1,4 @@
+import { favoriteButton, favoritesPicker } from "./favorites.js";
 import {
   $,
   $$,
@@ -34,7 +35,7 @@ import {
 import { portionForm } from "./journal.js";
 
 function catalogMarkup() {
-  return `<div class="stack"><div class="between"><h2>Ингредиенты</h2>${btn("custom", "Свой продукт", "soft small", "plus")}</div>${field("query", "Найти продукт", "", "search", 'placeholder="Например, гречка" autocomplete="off"')}<div class="form-grid">${select("category", "Категория", [["", "Все категории"]], "")}${select(
+  return `<div class="stack"><div class="between"><h2>Ингредиенты</h2>${btn("custom", "По этикетке", "soft small", "plus")}</div><div id="pinned" class="stack" hidden></div>${field("query", "Найти продукт", "", "search", 'placeholder="Например, гречка" autocomplete="off"')}<div class="form-grid">${select("category", "Категория", [["", "Все категории"]], "")}${select(
     "filter",
     "Подборка",
     [
@@ -45,7 +46,7 @@ function catalogMarkup() {
     "",
   )}</div><div class="catalog-list" id="catalog-results" aria-live="polite"></div><div class="between">${btn("prev-foods", "Назад", "outline small")}<small id="page-count"></small>${btn("next-foods", "Далее", "outline small")}</div></div>`;
 }
-async function activateCatalog(onPick) {
+async function activateCatalog(onPick, pinsReady = () => {}) {
   let pageNo = 1,
     seq = 0;
   const cat = $("[name=category]"),
@@ -69,7 +70,7 @@ async function activateCatalog(onPick) {
       r.foods
         .map(
           (f, i) =>
-            `<div class="line list-item"><div><strong>${e(f.name)}</strong><small>${e(f.category)} · ${fmt(f.per100.kcal)} ккал / 100&nbsp;г</small><small>${f.private ? "С этикетки" : `<a class="textbtn" href="${e(f.source)}" target="_blank" rel="noopener">USDA SR Legacy</a>`}</small></div><button type="button" class="iconbtn" aria-label="Избранное: ${e(f.name)}" aria-pressed="${f.favorite}" data-fav="${i}">${icon("heart")}</button><button type="button" class="iconbtn" data-add="${i}" aria-label="Добавить ${e(f.name)}">${icon("plus")}</button></div>`,
+            `<div class="line list-item"><div><strong>${e(f.name)}</strong><small>${e(f.category)} · ${fmt(f.per100.kcal)} ккал / 100&nbsp;г</small><small>${f.private ? "Мой ингредиент" : `<a class="textbtn" href="${e(f.source)}" target="_blank" rel="noopener">USDA SR Legacy</a>`}</small></div>${favoriteButton(f.id, f.name, f.favorite)}<button type="button" class="iconbtn" data-add="${i}" aria-label="Добавить ${e(f.name)}">${icon("plus")}</button></div>`,
         )
         .join("") ||
       '<p class="empty">Продукт не найден. Можно добавить данные с упаковки.</p>';
@@ -80,19 +81,9 @@ async function activateCatalog(onPick) {
     $$("[data-add]").forEach(
       (b) => (b.onclick = () => onPick(r.foods[+b.dataset.add])),
     );
-    $$("[data-fav]").forEach(
-      (b) =>
-        (b.onclick = async () => {
-          const f = r.foods[+b.dataset.fav];
-          await api("/api/foods", {
-            action: "favorite",
-            id: f.id,
-            value: !f.favorite,
-          });
-          await load();
-        }),
-    );
   }
+  const pins = await favoritesPicker($("#pinned"), onPick, load);
+  pinsReady(pins);
   function update() {
     pageNo = 1;
     load().catch((ex) => toast(ex.message));
@@ -108,16 +99,36 @@ async function activateCatalog(onPick) {
   };
   $("#custom").onclick = () => {
     const m = modal(
-      "Свой ингредиент",
-      `<form class="stack"><p>Перенесите значения с этикетки на 100 граммов.</p>${field("name", "Название", "", "text", 'required maxlength="120"')}${select(
+      "Продукт с этикетки",
+      `<form class="stack"><label>Прочитать фото этикетки<input type="file" name="labelPhoto" accept="image/jpeg,image/png,image/webp"></label><small role="status" id="label-status">Загрузите фото или введите значения на 100 г вручную.</small>${field("name", "Название", "", "text", 'required maxlength="120"')}${select(
         "category",
         "Категория",
         [...cat.options].slice(1).map((o) => [o.value, o.text]),
         "Другие продукты",
       )}<div class="form-grid">${keys.map((k, i) => field(k, labels[i] + (i ? ", г" : ", ккал"), "", "number", `required min="0" max="${i ? 100 : 1000}" step="0.01"`)).join("")}</div>${errors}${submit("Сохранить продукт")}</form>`,
     );
+    const labelForm = $("form", m);
+    const fileInput = $("[name=labelPhoto]", m);
+    fileInput.onchange = async () => {
+      const file = fileInput.files[0];
+      if (!file) return;
+      const status = $("#label-status", m);
+      const fields = $$("input,select,button", labelForm);
+      fields.forEach(el => { el.disabled = true; });
+      try {
+        if (file.size > 8 * 1024 * 1024) throw Error("Выберите фото до 8 МБ.");
+        status.textContent = "Читаю этикетку…";
+        const data = new FormData();
+        data.append("image", file);
+        const result = await api("/api/photo/label", data);
+        for (const k of ["name", ...keys]) labelForm.elements[k].value = result[k] ?? "";
+        status.textContent = "Сверьте значения с упаковкой и заполните пропуски.";
+      } catch (ex) { status.textContent = ex.message + " Доступен ручной ввод."; }
+      finally { fields.forEach(el => { el.disabled = false; }); }
+    };
     const requestId = id();
     formSubmit($("form", m), async (d) => {
+      delete d.labelPhoto;
       const f = await api("/api/foods", { ...d, requestId });
       closeModal();
       cat.value = filter.value = "";
@@ -185,12 +196,13 @@ export async function calculator(initial = null) {
     $("#summary").innerHTML =
       `<div class="stack"><h3>Итого · ингредиенты ${fmt(grams)} г</h3>${metrics(totals)}<p><b>На порцию</b><br>${data.portions > 0 ? nutrients(scaled(totals, 1 / data.portions)) : "Укажите количество порций"}</p>${data.cookedWeight > 0 ? `<p><b>На 100 г готового блюда</b><br>${nutrients(scaled(totals, 100 / data.cookedWeight))}</p>` : '<p class="hint">Для расчёта на 100 г укажите фактический вес после приготовления.</p>'}</div>`;
   }
+  let favorites;
   function draw() {
     $("#ingredients").innerHTML =
       rows
         .map(
           (r, i) =>
-            `<div class="ingredient stack"><div class="line"><div><strong>${e(r.name)}</strong></div><button data-remove="${i}" class="iconbtn" aria-label="Удалить ингредиент ${e(r.name)}">${icon("close")}</button></div>${field("grams-" + i, "Вес, г", r.grams ?? "", "number", `data-grams="${i}" min="0.01" max="50000" step="any"`)}<small data-line="${i}"></small><div class="actions"><button data-replace="${i}" class="textbtn">Заменить</button>${originPhoto || r.override ? `<button class="textbtn" data-adjust="${i}">Исправить КБЖУ</button>` : ""}</div></div>`,
+            `<div class="ingredient stack"><div class="line"><div><strong>${e(r.name)}</strong></div>${r.foodId ? favoriteButton(r.foodId, r.name) : `<button type="button" class="iconbtn" data-pin-new="${i}" aria-label="Сохранить в избранное: ${e(r.name)}">${icon("heart")}</button>`}<button data-remove="${i}" class="iconbtn" aria-label="Удалить ингредиент ${e(r.name)}">${icon("close")}</button></div>${field("grams-" + i, "Вес, г", r.grams ?? "", "number", `data-grams="${i}" min="0.01" max="50000" step="any"`)}<small data-line="${i}"></small><div class="actions"><button data-replace="${i}" class="textbtn">Заменить</button>${originPhoto || r.override ? `<button class="textbtn" data-adjust="${i}">Исправить КБЖУ</button>` : ""}</div></div>`,
         )
         .join("") ||
       '<p class="empty">Найдите продукт в каталоге и нажмите «Добавить».</p>';
@@ -202,6 +214,25 @@ export async function calculator(initial = null) {
           : "Уточните вес и пищевую ценность";
     }
     rows.forEach((_, i) => line(i));
+    favorites?.sync();
+    $$("[data-pin-new]").forEach(b => b.onclick = async () => {
+      const row = rows[Number(b.dataset.pinNew)];
+      if (keys.some(k => row.per100?.[k] == null)) {
+        feedback("Сначала укажите КБЖУ ингредиента.");
+        return;
+      }
+      b.disabled = true;
+      try {
+        const f = await api("/api/foods", { action: "pinIngredient", name: row.name,
+          ...Object.fromEntries(keys.map(k => [k, Number(row.per100[k].toFixed(2))])),
+          category: "Другие продукты", requestId: id() });
+        row.foodId = f.id;
+        dirty();
+        await favorites.refresh();
+        draw();
+      } catch (ex) { feedback(ex.message); }
+      finally { b.disabled = false; }
+    });
     $$("[data-grams]").forEach(
       (input) =>
         (input.oninput = () => {
@@ -332,7 +363,7 @@ export async function calculator(initial = null) {
     }
   };
   draw();
-  await activateCatalog(add);
+  await activateCatalog(add, pins => { favorites = pins; pins.sync(); });
   if (!initial && params.get("food")) {
     const f = await api(
       "/api/foods?id=" + encodeURIComponent(params.get("food")),
