@@ -73,7 +73,7 @@ def _settings():
     return url, key, model, timeout
 
 
-def build_payload(image: bytes, model: str) -> dict:
+def build_payload(image: bytes, model: str, system_prompt=SYSTEM_PROMPT, user_prompt=USER_PROMPT) -> dict:
     """Тело запроса в OpenAI-совместимом формате. image — JPEG из photo.clean_photo()."""
     data_uri = "data:image/jpeg;base64," + base64.b64encode(image).decode("ascii")
     return {
@@ -81,11 +81,11 @@ def build_payload(image: bytes, model: str) -> dict:
         "temperature": 0.2,
         "response_format": {"type": "json_object"},
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt},
             {
                 "role": "user",
                 "content": [
-                    {"type": "text", "text": USER_PROMPT},
+                    {"type": "text", "text": user_prompt},
                     {"type": "image_url", "image_url": {"url": data_uri}},
                 ],
             },
@@ -121,7 +121,7 @@ def parse_answer(reply) -> dict:
     return result
 
 
-def recognize_image(image: bytes) -> dict:
+def recognize_image(image: bytes, *, system_prompt=SYSTEM_PROMPT, user_prompt=USER_PROMPT) -> dict:
     """Отправляет фото во внешний сервис и возвращает словарь для photo.validate_result()."""
     url, key, model, timeout = _settings()
     headers = {
@@ -131,7 +131,7 @@ def recognize_image(image: bytes) -> dict:
     }
     request = Request(
         url,
-        data=json.dumps(build_payload(image, model), ensure_ascii=False).encode("utf-8"),
+        data=json.dumps(build_payload(image, model, system_prompt, user_prompt), ensure_ascii=False).encode("utf-8"),
         headers=headers,
         method="POST",
     )

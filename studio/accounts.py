@@ -9,8 +9,10 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.http import urlsafe_base64_decode
 
+from nutrition.models import Favorite, Food
+from studio.meals import MEAL_LABELS
 from studio.models import Conversation, Notice, Profile
-from studio.services.common import Problem, body, choice, endpoint, event, iso_day, number, profile, title
+from studio.services.common import Problem, body, choice, endpoint, event, number, profile, title
 from studio.services.targets import estimate, manual
 
 User = get_user_model()
@@ -124,33 +126,20 @@ def validate_step(step, d, existing):
         return {
             "allergens": validated_strings(d.get("allergens", [])),
             "diet": choice(d.get("diet"), DIETS),
-            **cycle(d),
         }
     raise Problem("Шаг не найден.")
 
 
-def cycle(d):
-    if d.get("cycleEnabled") is not True:
-        return {"cycleEnabled": False, "cycleStart": None, "cycleLength": None}
-    start = iso_day(d.get("cycleStart"))
-    if start > timezone.localdate():
-        raise Problem("Начало цикла не может быть в будущем.")
-    return {
-        "cycleEnabled": True,
-        "cycleStart": start.isoformat(),
-        "cycleLength": number(d.get("cycleLength"), 10, 100, "Длительность", integer=True),
-    }
-
-
 def profile_data(p):
     return {
-        "answers": p.answers,
+        "answers": {k: v for k, v in p.answers.items() if k not in ("cycleEnabled", "cycleStart", "cycleLength")},
         "targets": p.targets,
         "estimate": estimate(p.answers) if p.step >= 5 else {},
         "step": p.step,
         "complete": p.complete,
         "preferences": {**DEFAULT_PREFS, **p.preferences},
         "email": p.user.email,
+        "hasAvatar": bool(p.avatar),
     }
 
 
@@ -162,6 +151,7 @@ def personal(req):
     d = body(req)
     with transaction.atomic():
         p = Profile.objects.select_for_update().get(pk=p.pk)
+        previous_likes = set(p.answers.get("likes", []))
         action = d.get("action")
         if action == "step":
             step = number(d.get("step"), 1, 8, "Шаг", integer=True)
@@ -184,6 +174,12 @@ def personal(req):
                 event(req.user, "onboarding_completed")
         elif not p.complete:
             raise Problem("Завершите анкету.", 403)
+        elif action == "meals":
+            p.answers["meals"] = number(d.get("meals"), 1, 16, "Приёмы пищи", integer=True)
+        elif action == "renameMeal":
+            key = choice(d.get("meal"), MEAL_LABELS)
+            label = title(d.get("name"), "Название приёма пищи", 60)
+            p.answers.setdefault("mealNames", {})[key] = label
         elif action == "edit":
             answers = dict(p.answers)
             for step in range(1, 8):
@@ -207,7 +203,6 @@ def personal(req):
                 "motivation": d.get("motivation") is True,
                 "frequency": number(d.get("frequency"), 1, 2, "Частота", integer=True),
             }
-            p.answers.update(cycle(d))
         elif action == "clear":
             Conversation.objects.filter(user=req.user).delete()
             Notice.objects.filter(user=req.user).delete()
@@ -220,6 +215,12 @@ def personal(req):
             return {"next": "/"}
         else:
             raise Problem("Неизвестное действие.")
+        added_likes = set(p.answers.get("likes", [])) - previous_likes
+        if added_likes:
+            foods = Food.available(req.user).filter(name__in=added_likes)
+            Favorite.objects.bulk_create(
+                [Favorite(user=req.user, food=f) for f in foods], ignore_conflicts=True
+            )
         p.save()
         req.user.first_name = p.answers.get("name", req.user.first_name)
         req.user.save(update_fields=["first_name"])

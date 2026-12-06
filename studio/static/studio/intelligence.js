@@ -20,7 +20,7 @@ import {
 } from "./ui.js";
 
 export async function photo() {
-  root.innerHTML = `${head("Фотоанализ", "Загрузите снимок блюда, проверьте состав и выберите порцию.")}<div class="split"><section class="card stack"><div class="drop" id="drop">${icon("camera")}<h2>Фотография блюда</h2><p class="pointer-tip">Перетащите снимок сюда</p><p class="touch-tip">Выберите фото из галереи или откройте камеру</p><small>JPEG, PNG, WebP · до 8 МБ</small><img id="preview" hidden alt="Предпросмотр выбранного блюда"></div><div class="actions">${btn("choose", "Загрузить фотографию", "outline", "upload")}${btn("camera", "Камера", "soft", "camera")}${btn("remove-image", "Удалить", "ghost")}<input id="file" type="file" accept="image/jpeg,image/png,image/webp" hidden><input id="capture" type="file" accept="image/*" capture="environment" hidden></div><div class="error" id="photo-error" role="alert"></div><p id="photo-privacy" class="hint">При анализе снимок передаётся подключённому сервису. Фотография не сохраняется в истории.</p><div class="actions">${btn("analyze", "Проанализировать блюдо", "primary")}${link(entryPath("/calculator"), "Добавить вручную", "outline")}</div></section><aside class="card stack"><img class="cover" src="/static/nutrition/spring-plate.webp" alt="Образец снимка при дневном освещении"><h2>Как снять блюдо</h2><p>Поместите тарелку целиком в кадр. Снимайте сверху при ровном свете. Вес и состав после анализа можно уточнить вручную.</p></aside></div>`;
+  root.innerHTML = `${head("Фотоанализ", "Загрузите снимок блюда, проверьте состав и выберите порцию.")}<div class="split"><section class="card stack"><div class="drop" id="drop">${icon("upload")}<h2>Фотография блюда</h2><p class="pointer-tip">Перетащите фото или вставьте его из буфера (⌘V / Ctrl+V)</p><p class="touch-tip">Выберите изображение из галереи</p><small>JPEG, PNG, WebP · до 8 МБ</small><img id="preview" hidden alt="Предпросмотр выбранного блюда"></div><div class="actions">${btn("choose", "Загрузить фотографию", "outline", "upload")}${btn("remove-image", "Удалить", "ghost")}<input id="file" type="file" accept="image/jpeg,image/png,image/webp" hidden></div><div class="error" id="photo-error" role="alert"></div><div class="actions">${btn("analyze", "Проанализировать блюдо", "primary")}${link(entryPath("/calculator"), "Добавить вручную", "outline")}</div></section><aside class="card stack"><img class="cover" src="/static/nutrition/spring-plate.webp" alt="Образец снимка при дневном освещении"><h2>Как снять блюдо</h2><p>Поместите тарелку целиком в кадр. Снимайте сверху при ровном свете. Вес и состав после анализа можно уточнить вручную.</p></aside></div>`;
   let file = null,
     url = "",
     seq = 0;
@@ -28,7 +28,6 @@ export async function photo() {
     err = $("#photo-error"),
     run = $("#analyze"),
     drop = $("#drop");
-  run.setAttribute("aria-describedby", "photo-privacy");
   function clear() {
     seq++;
     file = null;
@@ -36,7 +35,8 @@ export async function photo() {
     url = "";
     preview.hidden = true;
     preview.removeAttribute("src");
-    $("#file").value = $("#capture").value = "";
+    $("#file").value = "";
+    $("#choose").textContent = "Загрузить фотографию";
     run.disabled = true;
     $("#remove-image").hidden = true;
   }
@@ -73,9 +73,15 @@ export async function photo() {
     }
   }
   $("#choose").onclick = () => $("#file").click();
-  $("#camera").onclick = () => $("#capture").click();
-  for (const s of ["#file", "#capture"])
-    $(s).onchange = (ev) => choose(ev.target.files[0]);
+  $("#file").onchange = ev => choose(ev.target.files[0]);
+  document.onpaste = ev => {
+    if (!drop.isConnected) return;
+    const image = Array.from(ev.clipboardData?.items || [])
+      .find(item => item.kind === "file" && item.type.startsWith("image/"));
+    if (!image) return;
+    ev.preventDefault();
+    choose(image.getAsFile());
+  };
   $("#remove-image").onclick = () => {
     clear();
     err.textContent = "";
@@ -120,6 +126,7 @@ export async function photo() {
           }),
         ),
       }));
+      document.onpaste = null;
       await (
         await import("./kitchen.js")
       ).calculator({
@@ -161,7 +168,7 @@ export async function chat(requested = null, fresh = false) {
     data.id = null;
     data.messages = [];
   }
-  root.innerHTML = `${head("Мой нутрициолог", "Личный чат о питании, продуктах и вашем дневнике.")}<div class="split"><section class="card stack"><div class="line">${face}<div><h2>Nutrio</h2><small class="muted">Помощник по питанию</small></div></div>${!data.messages.length ? "<p>Здравствуйте! О чём вы хотите поговорить?</p>" : ""}<div class="chat-log" id="messages" role="log" aria-label="Сообщения диалога">${data.messages.map((m) => `<div class="bubble ${m.role === "user" ? "user" : ""}">${e(m.body)}${m.sources?.length ? `<small><br>Источники: ${e(m.sources.map((s) => s.id + " · " + s.version).join(", "))}</small>` : ""}</div>`).join("")}</div><form class="stack"><label>Сообщение<textarea name="message" rows="3" maxlength="2400" required placeholder="Напишите Nutrio…"></textarea></label><small class="muted">При отправке настроенная модель получает вопрос, пищевые ограничения и соответствующую часть профиля.</small>${errors}<div class="between">${submit("Отправить")}<span id="thinking" class="muted" hidden>Готовится ответ…</span></div></form></section><aside class="card stack"><h2>Начать разговор</h2><div class="chips">${questions.map((q, i) => `<button class="chip" data-question="${i}">${e(q)}</button>`).join("")}</div><hr class="divider"><h3>История диалогов</h3><div class="stack">${data.conversations.map((c) => `<button class="textbtn" data-conv="${c.id}">${e(c.title)}</button>`).join("") || '<p class="hint">Здесь появятся сохранённые диалоги.</p>'}</div><div class="actions">${btn("new-chat", "Новый диалог", "outline small")}${btn("clear-chat", "Удалить историю", "ghost small")}</div></aside></div>`;
+  root.innerHTML = `${head("Мой нутрициолог", "Личный чат о питании, продуктах и вашем дневнике.")}<p class="development-note">ИИ-нутрициолог в разработке</p><div class="split"><section class="card stack"><div class="line">${face}<div><h2>Nutrio</h2><small class="muted">Помощник по питанию</small></div></div>${!data.messages.length ? "<p>Здравствуйте! О чём вы хотите поговорить?</p>" : ""}<div class="chat-log" id="messages" role="log" aria-label="Сообщения диалога">${data.messages.map((m) => `<div class="bubble ${m.role === "user" ? "user" : ""}">${e(m.body)}${m.sources?.length ? `<small><br>Источники: ${e(m.sources.map((s) => s.id + " · " + s.version).join(", "))}</small>` : ""}</div>`).join("")}</div><form class="stack"><label>Сообщение<textarea name="message" rows="3" maxlength="2400" required placeholder="Напишите Nutrio…"></textarea></label><small class="muted">При отправке настроенная модель получает вопрос, пищевые ограничения и соответствующую часть профиля.</small>${errors}<div class="between">${submit("Отправить")}<span id="thinking" class="muted" hidden>Готовится ответ…</span></div></form></section><aside class="card stack"><h2>Начать разговор</h2><div class="chips">${questions.map((q, i) => `<button class="chip" data-question="${i}">${e(q)}</button>`).join("")}</div><hr class="divider"><h3>История диалогов</h3><div class="stack">${data.conversations.map((c) => `<button class="textbtn" data-conv="${c.id}">${e(c.title)}</button>`).join("") || '<p class="hint">Здесь появятся сохранённые диалоги.</p>'}</div><div class="actions">${btn("new-chat", "Новый диалог", "outline small")}${btn("clear-chat", "Удалить историю", "ghost small")}</div></aside></div>`;
   const input = $("[name=message]");
   $$("[data-question]").forEach(
     (b) =>
@@ -229,4 +236,3 @@ export async function notice() {
     toast("Инициативные сообщения отключены");
   };
 }
-

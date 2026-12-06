@@ -22,9 +22,7 @@ def context(user, question):
 
 
 def answer(user, question, history, *, proactive=False):
-    cycle_query = any(term in question.casefold() for term in ("цикл", "менстру"))
-    include_cycle = bool(profile(user).answers.get("cycleEnabled") and cycle_query)
-    docs, indexed = retrieve(question, include_cycle=include_cycle)
+    docs, indexed = retrieve(question)
     prompt = settings.BASE_DIR / "prompts" / "agent_system_prompt.md"
     if not os.getenv("AI_API_URL") or not os.getenv("AI_MODEL") or not indexed or not prompt.is_file():
         raise Problem("ИИ-ответы станут доступны после подключения модели, промпта и базы знаний.", 503)

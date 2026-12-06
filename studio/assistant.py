@@ -35,6 +35,30 @@ def analyze(req):
     return result
 
 
+@endpoint("POST", onboarding=True)
+def label(req):
+    from studio.services.vision import recognize_image
+
+    throttle(f"photo:{req.user.pk}", 10, 3600)
+    image = photo.clean_photo(req.FILES.get("image"))
+    result = recognize_image(image, system_prompt=(
+        "Прочитай этикетку продукта. Верни JSON с полями name, kcal, protein, fat, carbs. "
+        "Бери только явно напечатанные значения на 100 г: ккал и граммы БЖУ. "
+        "Не используй показатели на порцию или 100 мл. Не угадывай: для отсутствующих "
+        "или неразборчивых полей верни null."
+    ), user_prompt="Прочитай название и таблицу пищевой ценности.")
+    values = {}
+    for key in ("kcal", "protein", "fat", "carbs"):
+        v = result.get(key)
+        if type(v) in (float, int) and 0 <= v <= (1000 if key == "kcal" else 100):
+            values[key] = round(v, 2)
+    if not values:
+        raise Problem("Значения на 100 г не читаются. Введите их вручную.", 422)
+    if isinstance(result.get("name"), str):
+        values["name"] = result["name"].strip()[:120]
+    return values
+
+
 @endpoint("GET", "POST")
 def chat(req):
     convs = Conversation.objects.filter(user=req.user)
