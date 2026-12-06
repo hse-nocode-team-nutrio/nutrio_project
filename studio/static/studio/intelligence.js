@@ -6,21 +6,16 @@ import {
   e,
   api,
   head,
-  field,
   errors,
   submit,
   btn,
   link,
   formSubmit,
-  select,
   toast,
   confirmAction,
   face,
   icon,
-  fmt,
   keys,
-  today,
-  shift,
   entryPath,
 } from "./ui.js";
 
@@ -240,57 +235,4 @@ export async function notice() {
     box.hidden = true;
     toast("Инициативные сообщения отключены");
   };
-}
-const titles = {
-  users: "Пользователи к концу периода",
-  registered: "Регистрации когорты",
-  onboarded: "Завершили анкету",
-  firstLog: "Сделали первую запись",
-  returned: "Вернулись в другой день",
-  registrationConversion: "Регистрация → анкета, %",
-  logConversion: "Анкета → запись, %",
-  returnConversion: "Запись → возврат, %",
-  recipeAuthors: "Авторы рецептов",
-  recipes: "Созданные блюда",
-  logs: "Сохранения в дневник",
-  photos: "Запросы фотоанализа",
-  photoErrorRate: "Ошибки фотоанализа, %",
-  chats: "Обращения в чат",
-  popupClicks: "Ответы на подсказки",
-  popupRate: "Ответы / показы, %",
-  disabled: "Отключения помощника",
-};
-export async function analytics() {
-  root.innerHTML = `${head("Продуктовая аналитика", "Воронка уникальных пользователей и события выбранного периода.")}<form class="card stack"><div class="form-grid">${field("start", "С", shift(today, -29), "date", "required")}${field("end", "По", today, "date", "required")}${select(
-    "test",
-    "Набор данных",
-    [
-      [0, "Фактические"],
-      [1, "Учебные"],
-    ],
-    0,
-  )}</div>${errors}${submit("Применить фильтр")}</form><div class="stack" id="report" style="margin-top:18px"></div>`;
-  async function load(d) {
-    const { metrics: m } = await api(
-      "/api/analytics?" + new URLSearchParams(d),
-    );
-    $("#report").innerHTML =
-      `<section class="card stack"><h2>Воронка</h2>${["registered", "onboarded", "firstLog", "returned"].map((k) => `<div><div class="between"><span>${titles[k]}</span><b>${m[k]}</b></div><progress aria-label="${e(titles[k])}" value="${m[k]}" max="${m.registered || 1}"></progress></div>`).join("")}</section><section class="card stack"><h2>Показатели</h2><div class="metric-grid">${Object.entries(
-        titles,
-      )
-        .map(
-          ([k, l]) =>
-            `<div class="metric"><small>${l}</small><b>${fmt(m[k])}</b></div>`,
-        )
-        .join(
-          "",
-        )}</div></section><details class="card"><summary>Исходные счётчики событий</summary>${
-        Object.entries(m.events)
-          .map(([k, v]) => `<p>${e(k)} · ${v}</p>`)
-          .join("") || "За период нет событий"
-      }</details>`;
-  }
-  const f = $("form", root);
-  formSubmit(f, load);
-  await load(Object.fromEntries(new FormData(f)));
 }
