@@ -26,7 +26,7 @@ async function start() {
     foods: ["kitchen", "foods"],
     "photo-analysis": ["intelligence", "photo"],
     assistant: ["intelligence", "chat"],
-    analytics: ["intelligence", "analytics"],
+    analytics: ["analytics", "analytics"],
   };
   const [module, render] = screens[page];
   const handlers = await import("./" + module + ".js");

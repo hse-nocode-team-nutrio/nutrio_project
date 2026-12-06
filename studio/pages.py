@@ -33,8 +33,8 @@ def screen(req, page="home", **kwargs):
     logged = req.user.is_authenticated
     complete = logged and profile(req.user).complete
     if page == "analytics":
-        if not logged or not req.user.is_staff:
-            return HttpResponseForbidden("Для просмотра аналитики необходим аккаунт администратора.")
+        if not logged or not req.user.is_superuser:
+            return HttpResponseForbidden("Для просмотра аналитики необходим аккаунт суперпользователя.")
     elif page not in PUBLIC and not logged:
         return redirect("/login")
     elif logged and page in ("home", "register", "login"):
