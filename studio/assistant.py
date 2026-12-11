@@ -11,7 +11,7 @@ from studio.accounts import DEFAULT_PREFS, throttle
 from studio.kitchen import valid_id
 from studio.models import Conversation, Log, Message, Notice
 from studio.services import agent, photo
-from studio.services.common import Problem, body, choice, endpoint, event, profile, title
+from studio.services.common import Problem, body, choice, endpoint, event, iso_day, profile, title
 
 NEUTRAL = {
     "welcome": "Добро пожаловать! Можно начать с одного блюда, которое вы сегодня ели.",
@@ -87,7 +87,8 @@ def chat(req):
         if conv
         else []
     )
-    text, sources = agent.answer(req.user, question, history)
+    day = iso_day(d["date"]) if d.get("date") else timezone.localdate()
+    text, sources = agent.answer(req.user, question, history, day=day)
     with transaction.atomic():
         conv = conv or convs.create(user=req.user, title=question[:75])
         Message.objects.create(conversation=conv, role="user", body=question)

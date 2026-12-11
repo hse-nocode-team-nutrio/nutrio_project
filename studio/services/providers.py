@@ -14,7 +14,7 @@ def send(prefix, content, mime):
     if key := os.getenv(prefix + "_KEY"):
         headers["Authorization"] = "Bearer " + key
     try:
-        with urlopen(Request(url, data=content, headers=headers), timeout=20) as response:
+        with urlopen(Request(url, data=content, headers=headers), timeout=60 if prefix == "AI_API" else 20) as response:
             raw = response.read(512001)
             if len(raw) > 512000:
                 raise ValueError

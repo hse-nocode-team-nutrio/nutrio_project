@@ -17,6 +17,9 @@ import {
   icon,
   keys,
   entryPath,
+  today,
+  params,
+  field,
 } from "./ui.js";
 
 export async function photo() {
@@ -155,21 +158,29 @@ export async function photo() {
   clear();
 }
 const questions = [
-  "Что приготовить сегодня на ужин?",
-  "Как сделать питание разнообразнее?",
+  "Что такое клетчатка и в каких продуктах она есть?",
+  "Чем фолаты отличаются от фолиевой кислоты?",
   "Объясни мои показатели КБЖУ",
-  "Проанализируй мой дневник питания за сегодня",
+  "Объясни мой день по записям в дневнике",
 ];
-export async function chat(requested = null, fresh = false) {
+function sourceLinks(sources = []) {
+  const links = sources.filter(s => s.url?.startsWith("https://")).map(s =>
+    `<a href="${e(s.url)}" target="_blank" rel="noopener noreferrer">${e(s.title)}</a>`);
+  return links.length ? `<small><br>Источники: ${links.join(" · ")}</small>` : "";
+}
+
+export async function chat(requested = null, fresh = false, day = params.get("date") || today) {
   const data = await api(
     "/api/assistant/chat" + (requested ? "?id=" + requested : ""),
   );
-  if (fresh) {
+  if (fresh || (requested == null && params.get("explain") === "1")) {
     data.id = null;
     data.messages = [];
   }
-  root.innerHTML = `${head("Мой нутрициолог", "Личный чат о питании, продуктах и вашем дневнике.")}<p class="development-note">ИИ-нутрициолог в разработке</p><div class="split"><section class="card stack"><div class="line">${face}<div><h2>Nutrio</h2><small class="muted">Помощник по питанию</small></div></div>${!data.messages.length ? "<p>Здравствуйте! О чём вы хотите поговорить?</p>" : ""}<div class="chat-log" id="messages" role="log" aria-label="Сообщения диалога">${data.messages.map((m) => `<div class="bubble ${m.role === "user" ? "user" : ""}">${e(m.body)}${m.sources?.length ? `<small><br>Источники: ${e(m.sources.map((s) => s.id + " · " + s.version).join(", "))}</small>` : ""}</div>`).join("")}</div><form class="stack"><label>Сообщение<textarea name="message" rows="3" maxlength="2400" required placeholder="Напишите Nutrio…"></textarea></label><small class="muted">При отправке настроенная модель получает вопрос, пищевые ограничения и соответствующую часть профиля.</small>${errors}<div class="between">${submit("Отправить")}<span id="thinking" class="muted" hidden>Готовится ответ…</span></div></form></section><aside class="card stack"><h2>Начать разговор</h2><div class="chips">${questions.map((q, i) => `<button class="chip" data-question="${i}">${e(q)}</button>`).join("")}</div><hr class="divider"><h3>История диалогов</h3><div class="stack">${data.conversations.map((c) => `<button class="textbtn" data-conv="${c.id}">${e(c.title)}</button>`).join("") || '<p class="hint">Здесь появятся сохранённые диалоги.</p>'}</div><div class="actions">${btn("new-chat", "Новый диалог", "outline small")}${btn("clear-chat", "Удалить историю", "ghost small")}</div></aside></div>`;
+  root.innerHTML = `${head("Мой нутрициолог", "Личный чат о питании, продуктах и вашем дневнике.")}<div class="split"><section class="card stack"><div class="line">${face}<div><h2>Nutrio</h2><small class="muted">Помощник по питанию</small></div></div>${!data.messages.length ? "<p>Здравствуйте! О чём вы хотите поговорить?</p>" : ""}<div class="chat-log" id="messages" role="log" aria-label="Сообщения диалога">${data.messages.map((m) => `<div class="bubble ${m.role === "user" ? "user" : ""}">${e(m.body)}${sourceLinks(m.sources)}</div>`).join("")}</div><form class="stack">${field("date", "День дневника", day, "date", "required")}<label>Сообщение<textarea name="message" rows="3" maxlength="2400" required placeholder="Напишите Nutrio…"></textarea></label><small class="muted">Текст вопроса обрабатывает OpenRouter. При необходимости Nutrio ищет тему в MedlinePlus, затем в материалах ВОЗ и NIH. Итоги дневника Nutrio рассчитывает по вашим записям.</small>${errors}<div class="between">${submit("Отправить")}<span id="thinking" class="muted" hidden>Готовится ответ…</span></div></form></section><aside class="card stack"><h2>Начать разговор</h2><div class="chips">${questions.map((q, i) => `<button class="chip" data-question="${i}">${e(q)}</button>`).join("")}</div><hr class="divider"><h3>История диалогов</h3><div class="stack">${data.conversations.map((c) => `<button class="textbtn" data-conv="${c.id}">${e(c.title)}</button>`).join("") || '<p class="hint">Здесь появятся сохранённые диалоги.</p>'}</div><div class="actions">${btn("new-chat", "Новый диалог", "outline small")}${btn("clear-chat", "Удалить историю", "ghost small")}</div></aside></div>`;
   const input = $("[name=message]");
+  const dateInput = $("[name=date]");
+  if (!requested && !fresh && params.get("explain") === "1") input.value = questions[3];
   $$("[data-question]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -177,8 +188,8 @@ export async function chat(requested = null, fresh = false) {
         input.focus();
       }),
   );
-  $$("[data-conv]").forEach((b) => (b.onclick = () => chat(b.dataset.conv)));
-  $("#new-chat").onclick = () => chat(null, true);
+  $$("[data-conv]").forEach((b) => (b.onclick = () => chat(b.dataset.conv, false, dateInput.value)));
+  $("#new-chat").onclick = () => chat(null, true, dateInput.value);
   $("#clear-chat").onclick = () =>
     confirmAction(
       "Удалить историю?",
@@ -194,8 +205,9 @@ export async function chat(requested = null, fresh = false) {
       const r = await api("/api/assistant/chat", {
         id: data.id,
         message: d.message,
+        date: d.date,
       });
-      await chat(r.id);
+      await chat(r.id, false, d.date);
     } finally {
       const t = $("#thinking");
       if (t) t.hidden = true;
