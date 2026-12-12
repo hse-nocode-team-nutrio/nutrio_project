@@ -20,9 +20,11 @@ class AssistantTests(SimpleTestCase):
         self.assertIn("Клетчатка", text)
         self.assertIn("https://medlineplus.gov/dietaryfiber.html", [s["url"] for s in sources])
 
+    @patch.dict("os.environ", {"AI_API_URL": "", "AI_MODEL": ""})
+    @patch("studio.services.agent.agent_context.build_personal_context", return_value={})
     @patch("studio.services.agent.send", side_effect=AssertionError("Diary sent externally"))
     @patch("studio.services.agent.day_data")
-    def test_empty_selected_day_and_untracked_micronutrients(self, day_data, send):
+    def test_empty_selected_day_and_untracked_micronutrients(self, day_data, send, personal_context):
         day = date(2026, 12, 1)
         day_data.return_value = {"logs": [], "week": []}
         user = object()
@@ -34,9 +36,10 @@ class AssistantTests(SimpleTestCase):
         self.assertEqual(sources, [])
 
     @patch.dict("os.environ", {"AI_API_URL": "https://provider.test", "AI_MODEL": "test"})
+    @patch("studio.services.agent.agent_context.build_personal_context", return_value={})
     @patch("studio.services.agent.day_data")
     @patch("studio.services.agent.send", side_effect=Problem("Провайдер занят", 429))
-    def test_mixed_question_still_produces_grounded_answer_during_outage(self, send, day_data):
+    def test_mixed_question_still_produces_grounded_answer_during_outage(self, send, day_data, personal_context):
         day_data.return_value = {"logs": [{"name": "Private meal"}], "totals": {"kcal": 300, "protein": 15, "fat": 6, "carbs": 45}, "targets": {"kcal": 1900}, "week": []}
         text, refs = answer(object(), "В каких продуктах белок и сколько я съела?", [])
         self.assertIn("15 г", text)

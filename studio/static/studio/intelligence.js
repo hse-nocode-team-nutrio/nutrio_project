@@ -158,10 +158,11 @@ export async function photo() {
   clear();
 }
 const questions = [
+  "Составь мне личное меню на день из морепродуктов и овощей",
+  "Проанализируй мой рацион за последнюю неделю",
+  "Как скорректировать мои блюда под цели КБЖУ?",
   "Что такое клетчатка и в каких продуктах она есть?",
-  "Чем фолаты отличаются от фолиевой кислоты?",
   "Объясни мои показатели КБЖУ",
-  "Объясни мой день по записям в дневнике",
 ];
 function sourceLinks(sources = []) {
   const links = sources.filter(s => s.url?.startsWith("https://")).map(s =>
@@ -177,7 +178,7 @@ export async function chat(requested = null, fresh = false, day = params.get("da
     data.id = null;
     data.messages = [];
   }
-  root.innerHTML = `${head("Мой нутрициолог", "Личный чат о питании, продуктах и вашем дневнике.")}<div class="split"><section class="card stack"><div class="line">${face}<div><h2>Nutrio</h2><small class="muted">Помощник по питанию</small></div></div>${!data.messages.length ? "<p>Здравствуйте! О чём вы хотите поговорить?</p>" : ""}<div class="chat-log" id="messages" role="log" aria-label="Сообщения диалога">${data.messages.map((m) => `<div class="bubble ${m.role === "user" ? "user" : ""}">${e(m.body)}${sourceLinks(m.sources)}</div>`).join("")}</div><form class="stack">${field("date", "День дневника", day, "date", "required")}<label>Сообщение<textarea name="message" rows="3" maxlength="2400" required placeholder="Напишите Nutrio…"></textarea></label><small class="muted">Текст вопроса обрабатывает OpenRouter. При необходимости Nutrio ищет тему в MedlinePlus, затем в материалах ВОЗ и NIH. Итоги дневника Nutrio рассчитывает по вашим записям.</small>${errors}<div class="between">${submit("Отправить")}<span id="thinking" class="muted" hidden>Готовится ответ…</span></div></form></section><aside class="card stack"><h2>Начать разговор</h2><div class="chips">${questions.map((q, i) => `<button class="chip" data-question="${i}">${e(q)}</button>`).join("")}</div><hr class="divider"><h3>История диалогов</h3><div class="stack">${data.conversations.map((c) => `<button class="textbtn" data-conv="${c.id}">${e(c.title)}</button>`).join("") || '<p class="hint">Здесь появятся сохранённые диалоги.</p>'}</div><div class="actions">${btn("new-chat", "Новый диалог", "outline small")}${btn("clear-chat", "Удалить историю", "ghost small")}</div></aside></div>`;
+  root.innerHTML = `${head("Мой нутрициолог", "Личный чат о питании, продуктах и вашем дневнике.")}<div class="split"><section class="card stack"><div class="line">${face}<div><h2>Nutrio</h2><small class="muted">Помощник по питанию</small></div></div>${!data.messages.length ? "<p>Здравствуйте! О чём вы хотите поговорить?</p>" : ""}<div class="chat-log" id="messages" role="log" aria-label="Сообщения диалога">${data.messages.map((m) => `<div class="bubble ${m.role === "user" ? "user" : ""}">${e(m.body)}${sourceLinks(m.sources)}</div>`).join("")}</div><form class="stack">${field("date", "День дневника", day, "date", "required")}<label>Сообщение<textarea name="message" rows="3" maxlength="2400" required placeholder="Напишите Nutrio…"></textarea></label><small class="muted">Для личных вопросов Nutrio передаёт модели профиль и нужные записи дневника, а для составления меню — подходящие продукты каталога. Итоги КБЖУ рассчитывает приложение. Общие ответы проверяются по MedlinePlus, ВОЗ и NIH.</small>${errors}<div class="between">${submit("Отправить")}<span id="thinking" class="muted" hidden>Готовится ответ…</span></div></form></section><aside class="card stack"><h2>Начать разговор</h2><div class="chips">${questions.map((q, i) => `<button class="chip" data-question="${i}">${e(q)}</button>`).join("")}</div><hr class="divider"><h3>История диалогов</h3><div class="stack">${data.conversations.map((c) => `<button class="textbtn" data-conv="${c.id}">${e(c.title)}</button>`).join("") || '<p class="hint">Здесь появятся сохранённые диалоги.</p>'}</div><div class="actions">${btn("new-chat", "Новый диалог", "outline small")}${btn("clear-chat", "Удалить историю", "ghost small")}</div></aside></div>`;
   const input = $("[name=message]");
   const dateInput = $("[name=date]");
   if (!requested && !fresh && params.get("explain") === "1") input.value = questions[3];

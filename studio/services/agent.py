@@ -9,6 +9,7 @@ from django.utils import timezone
 from studio.kitchen import day_data
 from studio.services.common import Problem
 from studio.services.knowledge import retrieve
+from studio.services import context as agent_context
 from studio.services import factsheets, medline
 from studio.services.providers import send
 
@@ -60,35 +61,43 @@ def answer(user, question, history, *, day=None, proactive=False):
     previous = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
     followup = bool(previous and FOLLOWUP.search(q))
     lookup = previous + " " + question if followup else question
-    personal = PERSONAL.search(q) or (followup and PERSONAL.search(previous.casefold()))
+    personal = agent_context.is_personal(q, previous.casefold() if followup else "")
     if MEDICAL.search(q):
         return "Я могу объяснить термины и состав продуктов. Индивидуальное лечение и дозировки стоит обсудить с врачом.", []
-    summary = ""
-    if personal:
-        day = day or timezone.localdate()
-        if "вчера" in q:
-            day = timezone.localdate() - timedelta(days=2 if "позавчера" in q else 1)
-        elif "сегодня" in q:
-            day = timezone.localdate()
-        summary = day_summary(user, day, lookup.casefold())
-        if not THEORY.search(q):
-            return summary, []
+    day = day or timezone.localdate()
+    if "вчера" in q:
+        day = timezone.localdate() - timedelta(days=2 if "позавчера" in q else 1)
+    elif "сегодня" in q:
+        day = timezone.localdate()
 
-    docs, _ = retrieve(lookup)
+    personal_data = agent_context.build_personal_context(user, question, day) if personal else None
+    docs = retrieve(lookup)[0] if not personal or THEORY.search(q) else []
     prompt = (settings.BASE_DIR / "prompts" / "agent_system_prompt.md").read_text(encoding="utf-8")
     if proactive:
         prompt += "\nОтветь одним коротким предложением."
     query = {"question": question}
-    if followup and not PERSONAL.search(previous.casefold()):
+    if followup and not personal:
         query["previous_question"] = previous
+    history_payload = [
+        {"role": row["role"], "content": row["content"]}
+        for row in history[-6:]
+        if personal and row.get("role") in {"user", "assistant"}
+    ]
+    search_allowed = not personal or bool(THEORY.search(q))
 
     local = docs[:2]
     unavailable_catalogs = []
-    unavailable = "Для поиска по официальным источникам нужна подключённая модель."
+    unavailable = (
+        "Для персонального ответа нужна подключённая модель OpenRouter."
+        if personal else "Для поиска по официальным источникам нужна подключённая модель."
+    )
     if os.getenv("AI_API_URL") and os.getenv("AI_MODEL"):
         try:
-            decision = grounded_reply(prompt, query, docs, search_allowed=True)
-            if "search" in decision:
+            decision = grounded_reply(
+                prompt, query, docs, search_allowed=search_allowed,
+                personal_context=personal_data, history=history_payload,
+            )
+            if "search" in decision and search_allowed:
                 local = []  # The model already found these excerpts insufficient.
                 topic = decision["search"]
                 try:
@@ -98,7 +107,10 @@ def answer(user, question, history, *, day=None, proactive=False):
                     unavailable_catalogs.append("MedlinePlus")
                 if online:
                     docs = docs + online
-                    decision = grounded_reply(prompt, query, docs, search_allowed=True)
+                    decision = grounded_reply(
+                        prompt, query, docs, search_allowed=True,
+                        personal_context=personal_data, history=history_payload,
+                    )
                 cited = cited_rows(decision, docs)
                 complete = decision.get("answer") and decision.get("complete", True)
                 if (not complete or not cited or not requested_sources_present(q, cited)) and "social" not in decision:
@@ -107,20 +119,26 @@ def answer(user, question, history, *, day=None, proactive=False):
                     unavailable_catalogs.extend(errors)
                     docs = docs + additional
                     if docs:
-                        decision = grounded_reply(prompt, query, docs, search_allowed=False)
+                        decision = grounded_reply(
+                            prompt, query, docs, search_allowed=False,
+                            personal_context=personal_data, history=history_payload,
+                        )
             if isinstance(decision.get("social"), str):
-                return combine(summary, decision["social"]), []
+                return decision["social"], []
             cited = cited_rows(decision, docs)
             text = decision.get("answer")
+            if personal and isinstance(text, str) and text.strip():
+                return text.strip(), public_sources(cited)
             if cited and requested_sources_present(q, cited) and isinstance(text, str) and text.strip():
-                return combine(summary, text), public_sources(cited)
+                return text.strip(), public_sources(cited)
             missing = "В проверенных материалах не нашлось достаточно сведений для ответа на этот вопрос."
             if unavailable_catalogs:
                 missing += " Не удалось проверить: " + ", ".join(unavailable_catalogs) + ". Попробуйте позже."
-            return combine(summary, missing), []
+            return missing, []
         except Problem as exc:
             unavailable = exc.message
 
+    summary = day_summary(user, day, lookup.casefold()) if personal and PERSONAL.search(q) else ""
     # An offline answer can quote a local note. Online hits are unverified until
     # the model selects the ones that actually support its answer.
     if local:
@@ -153,12 +171,15 @@ def public_sources(rows):
     return [{key: row[key] for key in ("id", "title", "url", "version")} for row in rows]
 
 
-def grounded_reply(prompt, query, docs, *, search_allowed):
+def grounded_reply(prompt, query, docs, *, search_allowed, personal_context=None, history=None):
     context = {**query, "search_allowed": search_allowed,
                "references": [{key: row[key] for key in ("id", "title", "text")} for row in docs]}
-    payload = {"model": os.environ["AI_MODEL"], "max_tokens": 1800,
-               "messages": [{"role": "system", "content": prompt},
-                            {"role": "user", "content": json.dumps(context, ensure_ascii=False)}]}
+    if personal_context is not None:
+        context["personal_context"] = personal_context
+    messages = [{"role": "system", "content": prompt}]
+    messages.extend(history or [])
+    messages.append({"role": "user", "content": json.dumps(context, ensure_ascii=False)})
+    payload = {"model": os.environ["AI_MODEL"], "max_tokens": 2400, "messages": messages}
     if os.environ["AI_MODEL"] == "nvidia/nemotron-3.5-super-vl:free":
         payload["reasoning"] = {"enabled": False}
         payload["response_format"] = {"type": "json_object"}
