@@ -13,7 +13,8 @@ from nutrition.models import Favorite, Food
 from studio.meals import MEAL_LABELS
 from studio.models import Conversation, Notice, Profile
 from studio.services.common import Problem, body, choice, endpoint, event, number, profile, title
-from studio.services.targets import estimate, manual
+from studio.services import micros
+from studio.services.targets import estimate, macro_targets, manual
 
 User = get_user_model()
 GOALS = ("healthy", "lose", "gain")
@@ -131,10 +132,17 @@ def validate_step(step, d, existing):
 
 
 def profile_data(p):
+    estimated = estimate(p.answers) if p.step >= 5 else {}
+    if estimated and not p.targets.get("kcal"):
+        calculated_macros = {k: estimated[k] for k in ("protein", "fat", "carbs")}
+    else:
+        calculated_macros = macro_targets(p.targets.get("kcal") or 2000)
     return {
         "answers": {k: v for k, v in p.answers.items() if k not in ("cycleEnabled", "cycleStart", "cycleLength")},
         "targets": p.targets,
-        "estimate": estimate(p.answers) if p.step >= 5 else {},
+        "microTargets": micros.daily_targets(p.micro_targets),
+        "estimate": estimated,
+        "calculatedMacroTargets": calculated_macros,
         "step": p.step,
         "complete": p.complete,
         "preferences": {**DEFAULT_PREFS, **p.preferences},
@@ -174,6 +182,8 @@ def personal(req):
                 event(req.user, "onboarding_completed")
         elif not p.complete:
             raise Problem("Завершите анкету.", 403)
+        elif action == "microTargets":
+            p.micro_targets = micros.clean(d.get("values", {}), targets=True)
         elif action == "meals":
             p.answers["meals"] = number(d.get("meals"), 1, 16, "Приёмы пищи", integer=True)
         elif action == "renameMeal":

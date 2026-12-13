@@ -72,10 +72,7 @@ export async function api(path, data, method) {
   };
   if (opt.method !== "GET") {
     opt.headers["X-CSRFToken"] =
-      document.cookie
-        .split("; ")
-        .find((s) => s.startsWith("csrftoken="))
-        ?.slice(10) || $("input[name=csrfmiddlewaretoken]").value;
+      $("input[name=csrfmiddlewaretoken]").value;
     if (data instanceof FormData) opt.body = data;
     else {
       opt.headers["Content-Type"] = "application/json";

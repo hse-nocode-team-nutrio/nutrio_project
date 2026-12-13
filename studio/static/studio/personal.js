@@ -1,3 +1,4 @@
+import { profileCard, editTargets } from "./micros.js";
 import { favoriteButton, favoritesPicker } from "./favorites.js";
 import {
   $,
@@ -374,7 +375,9 @@ export async function personal() {
       ["manual", "Задать цели вручную"],
     ],
     "keep",
-  )}<div id="own-targets" hidden>${goalsFields(p.targets)}</div>${errors}${submit("Сохранить профиль")}</form><div class="stack"><section class="card stack"><h2>Мои ориентиры</h2>${metrics(p.targets)}${link("/foods?tab=recipes", "Мои блюда")} ${link("/settings", "Открыть настройки")}</section></div></div>`;
+  )}<div id="own-targets" hidden>${goalsFields(p.targets)}</div>${errors}${submit("Сохранить профиль")}</form><div class="stack"><section class="card stack"><h2>Мои ориентиры</h2>${metrics(p.targets)}${link("/foods?tab=recipes", "Мои блюда")} ${link("/settings", "Открыть настройки")}</section>${profileCard(p.microTargets)}</div></div>`;
+  $("#edit-micro-targets").onclick = () => editTargets(p.microTargets, personal);
+  if (location.hash === "#micro-targets") $("#micro-targets").scrollIntoView();
   const liked = new Set(a.likes || []);
   await bindPicker(liked);
   $("#choose-avatar").onclick = () => $("#avatar-file").click();

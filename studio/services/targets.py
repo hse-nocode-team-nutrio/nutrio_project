@@ -4,6 +4,14 @@ KEYS = ("kcal", "protein", "fat", "carbs")
 ACTIVITY = (1.2, 1.375, 1.55, 1.725, 1.9)
 
 
+def macro_targets(energy):
+    return {
+        "protein": round(energy * 0.2 / 4),
+        "fat": round(energy * 0.3 / 9),
+        "carbs": round(energy * 0.5 / 4),
+    }
+
+
 def estimate(a):
     if a.get("sex") not in ("female", "male") or not 19 <= a.get("age", 0) <= 78:
         return {}
@@ -15,9 +23,7 @@ def estimate(a):
         "bmr": round(bmr, 1),
         "tdee": round(energy, 1),
         "kcal": round(energy),
-        "protein": round(energy * 0.2 / 4),
-        "fat": round(energy * 0.3 / 9),
-        "carbs": round(energy * 0.5 / 4),
+        **macro_targets(energy),
     }
 
 

@@ -366,7 +366,7 @@ footer {
   margin-top: 20px;
 }
 .ring {
-  background: conic-gradient(var(--green) var(--progress), #e5ebdf 0);
+  background: conic-gradient(var(--green) 0% var(--progress), #e5ebdf var(--progress) 100%);
   border-radius: 50%;
   width: clamp(125px, 12vw, 173px);
   aspect-ratio: 1;
@@ -389,6 +389,8 @@ footer {
   letter-spacing: -0.06em;
 }
 .ring small {
+  max-width: 90%;
+  text-wrap: balance;
   font-size: 0.8rem;
   color: var(--muted);
   margin-top: 6px;
@@ -1725,4 +1727,68 @@ body[data-page="analytics"] .workspace {
   .admin-adoption article:first-child {
     border-top: 0;
   }
+}
+/* Dietary fibre and vitamin reporting */
+.micro-day { scroll-margin-top: 1.5rem; }
+.micro-date { margin: 0 0 .25rem; font-size: .82rem; color: var(--muted); }
+.micro-day h2 { margin: 0; }
+.micro-band { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); margin: 1.2rem 0 .5rem; background: var(--forest); color: var(--on-forest); border-radius: 12px; }
+.micro-stat { display: grid; gap: .3rem; padding: 1.2rem clamp(.8rem,2.2vw,2rem); align-content: start; }
+.micro-stat + .micro-stat { border-left: 1px solid #47705f; }
+.micro-stat > span { font-weight: 650; }
+.micro-stat strong { font-family: var(--serif); font-size: clamp(1.7rem,3vw,2.7rem); line-height: 1.15; font-weight: 500; }
+.micro-stat strong small { font: 500 1rem system-ui; }
+.micro-stat > small { color: #d7e6d9; font-size: .78rem; }
+.micro-completion { grid-column: 1 / -1; margin-top: .35rem; }
+.micro-completion small { color: var(--on-forest); font-weight: 600; }
+.micro-stat progress { display: block; width: 100%; height: 7px; margin: .35rem 0 .15rem; background: #537369; --bar: var(--lime); }
+.micro-stat progress::-webkit-progress-bar { background: #537369; }
+.micro-details { margin: .35rem 0; max-width: 100%; min-width: 0; }
+.micro-details summary { color: var(--forest); cursor: pointer; font-weight: 650; padding: .5rem 0; width: fit-content; }
+.micro-scroll { overflow: auto; max-width: 100%; }
+.micro-scroll table { width: 100%; border-collapse: collapse; font-size: .87rem; font-variant-numeric: tabular-nums; }
+.micro-scroll th,.micro-scroll td { border-bottom: 1px solid var(--line); padding: .55rem .5rem; text-align: left; }
+.micro-scroll th { font-weight: 550; }
+.micro-scroll thead { color: var(--muted); }
+.micro-goals { list-style: none; padding: 0; margin: 0; }
+.micro-goals li { display: flex; justify-content: space-between; gap: .5rem; padding: .25rem 0; border-bottom: 1px solid var(--line); }
+#micro-targets { scroll-margin-top: 1rem; }
+@media(max-width:600px) {
+  .micro-band { grid-template-columns: 1fr; }
+  .micro-stat { grid-template-columns: 1fr 1fr; column-gap: .8rem; align-items: baseline; padding: .8rem 1rem; }
+  .micro-stat strong { text-align: right; }
+  .micro-stat > small:last-child { grid-column: 1/-1; }
+  .micro-stat + .micro-stat { border-left: 0; border-top: 1px solid #47705f; }
+  .micro-scroll th,.micro-scroll td { padding: .4rem .2rem; }
+}
+
+.daily-micro-table caption { text-align: left; font-weight: 650; color: var(--forest); padding: .8rem 0; }
+.daily-micro-table td small { display: block; color: var(--muted); }
+.daily-micro-table td strong { color: var(--forest); }
+.micro-stat > b { font-size: .88rem; font-weight: 600; }
+@media (max-width: 600px) {
+  .daily-micro-table table { font-size: .78rem; }
+  .daily-micro-table th, .daily-micro-table td { overflow-wrap: anywhere; }
+  .micro-stat > b { grid-column: 1/-1; }
+}
+
+
+.micro-remaining { margin: .25rem 0; }
+.micro-remaining progress {
+  display: block; width: min(100%, 11rem); height: .45rem;
+  margin: .2rem 0; --bar: var(--green);
+}
+.micro-remaining.partial progress::-webkit-progress-value {
+  background: repeating-linear-gradient(120deg, var(--green) 0 4px, #b2c4ac 4px 7px);
+}
+.micro-remaining.partial progress::-moz-progress-bar {
+  background: repeating-linear-gradient(120deg, var(--green) 0 4px, #b2c4ac 4px 7px);
+}
+@media(min-width:601px) and (max-width:980px) {
+  .micro-band { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .micro-stat:nth-child(odd) { border-left: none; }
+  .micro-stat:first-child { grid-column: 1/-1; }
+  .micro-stat:nth-child(even) { border-left: none; }
+  .micro-stat:nth-child(3), .micro-stat:nth-child(5) { border-left: 1px solid #47705f; }
+  .micro-stat:nth-child(n+2) { border-top: 1px solid #47705f; }
 }

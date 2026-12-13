@@ -10,7 +10,7 @@ from django.utils import timezone
 from studio.accounts import DEFAULT_PREFS, throttle
 from studio.kitchen import valid_id
 from studio.models import Conversation, Log, Message, Notice
-from studio.services import agent, photo
+from studio.services import agent, micros, photo
 from studio.services.common import Problem, body, choice, endpoint, event, profile, title
 
 NEUTRAL = {
@@ -45,13 +45,29 @@ def label(req):
         "Прочитай этикетку продукта. Верни JSON с полями name, kcal, protein, fat, carbs. "
         "Бери только явно напечатанные значения на 100 г: ккал и граммы БЖУ. "
         "Не используй показатели на порцию или 100 мл. Не угадывай: для отсутствующих "
-        "или неразборчивых полей верни null."
+        "или неразборчивых полей верни null. В дополнительном объекте micros указывай "
+        "только явно приведённые на 100 г показатели, совпадающие по единице и форме, "
+        "для RAE, DFE и NE эквивалент должен быть указан явно. Не вычисляй их из процентов. "
+        + json.dumps({k: (v[0], v[1]) for k, v in micros.DEFINITIONS.items()}, ensure_ascii=False)
     ), user_prompt="Прочитай название и таблицу пищевой ценности.")
     values = {}
     for key in ("kcal", "protein", "fat", "carbs"):
         v = result.get(key)
         if type(v) in (float, int) and 0 <= v <= (1000 if key == "kcal" else 100):
             values[key] = round(v, 2)
+    raw = result.get("micros")
+    if isinstance(raw, dict):
+        parsed = {}
+        for key in micros.DEFINITIONS:
+            value = raw.get(key)
+            if type(value) not in (int, float):
+                continue
+            try:
+                parsed.update(micros.clean({key: value}))
+            except Problem:
+                continue
+        if parsed:
+            values["micros"] = parsed
     if not values:
         raise Problem("Значения на 100 г не читаются. Введите их вручную.", 422)
     if isinstance(result.get("name"), str):

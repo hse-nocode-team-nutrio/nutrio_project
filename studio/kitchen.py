@@ -22,6 +22,8 @@ from studio.services.common import (
     title,
 )
 from studio.services.targets import KEYS
+from studio.services.biotin import catalog_micros
+from studio.services import micros
 
 CATEGORIES = (
     "Мясо и птица",
@@ -45,19 +47,27 @@ def normalized(s):
 
 
 def portion(values, factor):
-    return {k: round(values[k] * factor, 8) for k in KEYS}
+    result = {k: round(values[k] * factor, 8) for k in KEYS}
+    if "micros" in values:
+        result["micros"] = micros.scale(values["micros"], factor)
+    return result
 
 
 def sum_rows(rows):
-    return {k: round(sum(row[k] for row in rows), 8) for k in KEYS}
+    result = {k: round(sum(row[k] for row in rows), 8) for k in KEYS}
+    result["micros"] = micros.combine(row["micros"] for row in rows if "micros" in row)
+    return result
 
 
 def food_dict(f):
     meta = getattr(f, "detail", None)
+    nutrients, biotin_source = catalog_micros(f, meta.micros if meta else {})
     return {
         "id": f.pk,
         "name": f.name,
         "per100": {k: float(getattr(f, k)) for k in KEYS},
+        "micros": nutrients,
+        "biotinSource": biotin_source,
         "source": f.source,
         "category": meta.category if meta else CATEGORIES[-1],
         "state": meta.state if meta else "",
@@ -115,12 +125,13 @@ def catalog(req):
         name = form.cleaned_data["name"]
         values = {k: form.cleaned_data[k] for k in KEYS}
         category = choice(d.get("category"), CATEGORIES)
+        nutrients = micros.clean(d.get("micros", {}))
         f, created = Food.objects.get_or_create(owner=req.user, name=name, defaults=values)
         pin = d.get("action") == "pinIngredient"
-        if not created and (not pin or any(getattr(f, k) != v for k, v in values.items())):
+        if not created and (not pin or food_dict(f)["micros"] != nutrients or any(getattr(f, k) != v for k, v in values.items())):
             raise Problem("У вас уже есть продукт с таким названием. Укажите другое название.")
         if created:
-            FoodDetail.objects.create(food=f, category=category, search_text=normalized(f.name))
+            FoodDetail.objects.create(food=f, micros=nutrients, category=category, search_text=normalized(f.name))
         if pin:
             Favorite.objects.get_or_create(user=req.user, food=f)
             f.fav = True
@@ -142,9 +153,11 @@ def composition(user, d):
         if not isinstance(row, dict):
             raise Problem("Проверьте ингредиенты.")
         grams = number(row.get("grams"), 0.01, 50000, "Вес ингредиента")
+        nutrients = {}
         if row.get("foodId") and not row.get("override"):
             f = get_object_or_404(Food.available(user).select_related("detail"), pk=valid_id(row["foodId"]))
             item = food_dict(f)
+            nutrients = item["micros"]
             name, per100, allergens, fid = f.name, item["per100"], item["allergens"], f.pk
         else:
             name, fid = title(row.get("name")), None
@@ -159,7 +172,8 @@ def composition(user, d):
                 f = get_object_or_404(
                     Food.available(user).select_related("detail"), pk=valid_id(row["foodId"])
                 )
-                allergens, fid = food_dict(f)["allergens"], f.pk
+                item = food_dict(f)
+                allergens, fid, nutrients = item["allergens"], f.pk, item["micros"]
         result.append(
             {
                 "foodId": fid,
@@ -167,7 +181,8 @@ def composition(user, d):
                 "grams": grams,
                 "per100": per100,
                 "override": bool(row.get("override")),
-                "totals": portion(per100, grams / 100),
+                "micros": nutrients,
+                "totals": {**portion(per100, grams / 100), "micros": micros.from_food(nutrients, grams)},
                 "allergens": allergens,
             }
         )
@@ -232,6 +247,8 @@ def recipes(req):
 
 
 def log_dict(log):
+    reference = dict(log.totals)
+    reference.setdefault("micros", {"values": {}, "known": {}, "count": max(1, len(log.ingredients))})
     return {
         "id": log.pk,
         "name": log.name,
@@ -241,7 +258,7 @@ def log_dict(log):
         "amount": log.amount,
         "method": log.method,
         "reference": log.totals,
-        "totals": portion(log.totals, log.amount),
+        "totals": portion(reference, log.amount),
         "ingredients": log.ingredients,
         "revision": log.revision,
         "time": timezone.localtime(log.created).strftime("%H:%M"),
@@ -260,13 +277,14 @@ def day_data(user, day):
     for n in range(7):
         key = (start + timedelta(days=n)).isoformat()
         items = [r for r in logs if r["day"] == key]
-        week.append({"day": key, "value": sum(r["totals"]["kcal"] for r in items) if items else None})
+        week.append({"day": key, "micros": micros.combine(r["totals"]["micros"] for r in items), "value": sum(r["totals"]["kcal"] for r in items) if items else None})
     return {
         "day": day.isoformat(),
         "logs": today,
         "totals": sum_rows([r["totals"] for r in today]),
         "week": week,
         "targets": profile(user).targets,
+        "microTargets": micros.daily_targets(profile(user).micro_targets),
         "meals": meal_options(profile(user).answers, recorded_meals),
     }
 

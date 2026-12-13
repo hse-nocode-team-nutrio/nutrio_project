@@ -1,3 +1,4 @@
+import { breakdown, collectMicros, definitions, fromRows, microFields } from "./micros.js";
 import { favoriteButton, favoritesPicker } from "./favorites.js";
 import {
   $,
@@ -70,7 +71,7 @@ async function activateCatalog(onPick, pinsReady = () => {}) {
       r.foods
         .map(
           (f, i) =>
-            `<div class="line list-item"><div><strong>${e(f.name)}</strong><small>${e(f.category)} · ${fmt(f.per100.kcal)} ккал / 100&nbsp;г</small><small>${f.private ? "Мой ингредиент" : `<a class="textbtn" href="${e(f.source)}" target="_blank" rel="noopener">USDA SR Legacy</a>`}</small></div>${favoriteButton(f.id, f.name, f.favorite)}<button type="button" class="iconbtn" data-add="${i}" aria-label="Добавить ${e(f.name)}">${icon("plus")}</button></div>`,
+            `<div class="line list-item"><div><strong>${e(f.name)}</strong><small>${e(f.category)} · ${fmt(f.per100.kcal)} ккал / 100&nbsp;г</small><small>${f.private ? "Мой ингредиент" : `<a class="textbtn" href="${e(f.source)}" target="_blank" rel="noopener">USDA SR Legacy</a>`}${f.biotinSource ? ` · <a class="textbtn" href="${e(f.biotinSource)}" target="_blank" rel="noopener">B7: таблица MEXT</a>` : ""}</small>${breakdown(fromRows([{...f, grams:100}]), "Состав на 100 г")}</div>${favoriteButton(f.id, f.name, f.favorite)}<button type="button" class="iconbtn" data-add="${i}" aria-label="Добавить ${e(f.name)}">${icon("plus")}</button></div>`,
         )
         .join("") ||
       '<p class="empty">Продукт не найден. Можно добавить данные с упаковки.</p>';
@@ -105,7 +106,7 @@ async function activateCatalog(onPick, pinsReady = () => {}) {
         "Категория",
         [...cat.options].slice(1).map((o) => [o.value, o.text]),
         "Другие продукты",
-      )}<div class="form-grid">${keys.map((k, i) => field(k, labels[i] + (i ? ", г" : ", ккал"), "", "number", `required min="0" max="${i ? 100 : 1000}" step="0.01"`)).join("")}</div>${errors}${submit("Сохранить продукт")}</form>`,
+      )}<div class="form-grid">${keys.map((k, i) => field(k, labels[i] + (i ? ", г" : ", ккал"), "", "number", `required min="0" max="${i ? 100 : 1000}" step="0.01"`)).join("")}</div><details class="micro-details"><summary>Клетчатка и витамины на 100 г</summary><div class="form-grid">${microFields()}</div></details>${errors}${submit("Сохранить продукт")}</form>`,
     );
     const labelForm = $("form", m);
     const fileInput = $("[name=labelPhoto]", m);
@@ -122,6 +123,7 @@ async function activateCatalog(onPick, pinsReady = () => {}) {
         data.append("image", file);
         const result = await api("/api/photo/label", data);
         for (const k of ["name", ...keys]) labelForm.elements[k].value = result[k] ?? "";
+        for (const key of Object.keys(definitions)) labelForm.elements["nut_" + key].value = result.micros?.[key] ?? "";
         status.textContent = "Сверьте значения с упаковкой и заполните пропуски.";
       } catch (ex) { status.textContent = ex.message + " Доступен ручной ввод."; }
       finally { fields.forEach(el => { el.disabled = false; }); }
@@ -129,6 +131,8 @@ async function activateCatalog(onPick, pinsReady = () => {}) {
     const requestId = id();
     formSubmit($("form", m), async (d) => {
       delete d.labelPhoto;
+      d.micros = collectMicros(d);
+      for (const key of Object.keys(definitions)) delete d["nut_" + key];
       const f = await api("/api/foods", { ...d, requestId });
       closeModal();
       cat.value = filter.value = "";
@@ -194,7 +198,7 @@ export async function calculator(initial = null) {
       totals = sum(rows),
       grams = rows.reduce((n, r) => n + Number(r.grams || 0), 0);
     $("#summary").innerHTML =
-      `<div class="stack"><h3>Итого · ингредиенты ${fmt(grams)} г</h3>${metrics(totals)}<p><b>На порцию</b><br>${data.portions > 0 ? nutrients(scaled(totals, 1 / data.portions)) : "Укажите количество порций"}</p>${data.cookedWeight > 0 ? `<p><b>На 100 г готового блюда</b><br>${nutrients(scaled(totals, 100 / data.cookedWeight))}</p>` : '<p class="hint">Для расчёта на 100 г укажите фактический вес после приготовления.</p>'}</div>`;
+      `<div class="stack"><h3>Итого · ингредиенты ${fmt(grams)} г</h3>${metrics(totals)}<p><b>На порцию</b><br>${data.portions > 0 ? nutrients(scaled(totals, 1 / data.portions)) : "Укажите количество порций"}</p>${breakdown(fromRows(rows),"Все нутриенты блюда")}${data.portions > 0 ? breakdown(fromRows(rows,1/data.portions),"Нутриенты на порцию") : ""}${data.cookedWeight > 0 ? `<p><b>На 100 г готового блюда</b><br>${nutrients(scaled(totals, 100 / data.cookedWeight))}</p>${breakdown(fromRows(rows,100/data.cookedWeight),"Нутриенты на 100 г готового блюда")}` : '<p class="hint">Для расчёта на 100 г укажите фактический вес после приготовления.</p>'}</div>`;
   }
   let favorites;
   function draw() {
@@ -202,12 +206,13 @@ export async function calculator(initial = null) {
       rows
         .map(
           (r, i) =>
-            `<div class="ingredient stack"><div class="line"><div><strong>${e(r.name)}</strong></div>${r.foodId ? favoriteButton(r.foodId, r.name) : `<button type="button" class="iconbtn" data-pin-new="${i}" aria-label="Сохранить в избранное: ${e(r.name)}">${icon("heart")}</button>`}<button data-remove="${i}" class="iconbtn" aria-label="Удалить ингредиент ${e(r.name)}">${icon("close")}</button></div>${field("grams-" + i, "Вес, г", r.grams ?? "", "number", `data-grams="${i}" min="0.01" max="50000" step="any"`)}<small data-line="${i}"></small><div class="actions"><button data-replace="${i}" class="textbtn">Заменить</button>${originPhoto || r.override ? `<button class="textbtn" data-adjust="${i}">Исправить КБЖУ</button>` : ""}</div></div>`,
+            `<div class="ingredient stack"><div class="line"><div><strong>${e(r.name)}</strong></div>${r.foodId ? favoriteButton(r.foodId, r.name) : `<button type="button" class="iconbtn" data-pin-new="${i}" aria-label="Сохранить в избранное: ${e(r.name)}">${icon("heart")}</button>`}<button data-remove="${i}" class="iconbtn" aria-label="Удалить ингредиент ${e(r.name)}">${icon("close")}</button></div>${field("grams-" + i, "Вес, г", r.grams ?? "", "number", `data-grams="${i}" min="0.01" max="50000" step="any"`)}<small data-line="${i}"></small><div data-micro-line="${i}"></div><div class="actions"><button data-replace="${i}" class="textbtn">Заменить</button>${originPhoto || r.override ? `<button class="textbtn" data-adjust="${i}">Исправить КБЖУ</button>` : ""}</div></div>`,
         )
         .join("") ||
       '<p class="empty">Найдите продукт в каталоге и нажмите «Добавить».</p>';
     function line(i) {
       const r = rows[i];
+      $(`[data-micro-line="${i}"]`).innerHTML = breakdown(fromRows([r]), "Нутриенты ингредиента");
       $("[data-line='" + i + "']").textContent =
         keys.every((k) => r.per100?.[k] != null) && r.grams
           ? nutrients(scaled(r.per100, r.grams / 100))
@@ -281,7 +286,7 @@ export async function calculator(initial = null) {
     summarize();
   }
   function add(f) {
-    const row = { foodId: f.id, name: f.name, grams: 100, per100: f.per100 };
+    const row = { foodId: f.id, name: f.name, grams: 100, per100: f.per100, micros: f.micros };
     if (replaceIndex !== null) {
       row.grams = rows[replaceIndex].grams;
       rows[replaceIndex] = row;
@@ -384,7 +389,7 @@ export async function foods() {
   }
   const { recipes } = await api("/api/recipes");
   $("#library").innerHTML =
-    `<div class="between"><h2>Мои блюда</h2>${link(entryPath("/calculator"), "Создать блюдо", "primary", "plus")}</div>${recipes.map((r, i) => `<article class="list-item stack"><div class="between"><h3>${e(r.name)}</h3><button data-star="${i}" class="iconbtn" aria-label="Избранное: ${e(r.name)}" aria-pressed="${r.favorite}">${icon("heart")}</button></div><small>${e(r.ingredients.map((s) => s.name + " · " + fmt(s.grams) + " г").join(" / "))}</small><p>${nutrients(r.totals)}<br><small>${r.portions} порц. · ингредиенты ${fmt(r.ingredients.reduce((s, x) => s + x.grams, 0))} г · ${e(r.created)}</small></p><div class="actions"><button class="btn primary small" data-log="${i}">В дневник</button>${link(entryPath("/calculator?recipe=" + r.id), "Редактировать", "outline small")}${link(entryPath("/calculator?recipe=" + r.id + "&copy=1"), "Дублировать", "soft small")}</div></article>`).join("") || '<p class="empty">Сохраните своё первое блюдо в калькуляторе, чтобы снова добавить его одним действием.</p>'}`;
+    `<div class="between"><h2>Мои блюда</h2>${link(entryPath("/calculator"), "Создать блюдо", "primary", "plus")}</div>${recipes.map((r, i) => `<article class="list-item stack"><div class="between"><h3>${e(r.name)}</h3><button data-star="${i}" class="iconbtn" aria-label="Избранное: ${e(r.name)}" aria-pressed="${r.favorite}">${icon("heart")}</button></div><small>${e(r.ingredients.map((s) => s.name + " · " + fmt(s.grams) + " г").join(" / "))}</small><p>${nutrients(r.totals)}<br><small>${r.portions} порц. · ингредиенты ${fmt(r.ingredients.reduce((s, x) => s + x.grams, 0))} г · ${e(r.created)}</small></p>${breakdown(fromRows(r.ingredients,1/r.portions),"Нутриенты на порцию")}<div class="actions"><button class="btn primary small" data-log="${i}">В дневник</button>${link(entryPath("/calculator?recipe=" + r.id), "Редактировать", "outline small")}${link(entryPath("/calculator?recipe=" + r.id + "&copy=1"), "Дублировать", "soft small")}</div></article>`).join("") || '<p class="empty">Сохраните своё первое блюдо в калькуляторе, чтобы снова добавить его одним действием.</p>'}`;
   $$("[data-star]").forEach(
     (b) =>
       (b.onclick = async () => {
