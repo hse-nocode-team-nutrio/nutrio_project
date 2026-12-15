@@ -22,6 +22,7 @@ urlpatterns = [
     re_path(r"^admin/analytics/?$", pages.screen, {"page": "analytics"}),
     path("api/menu", assistant.menu_config),
     path("api/menu/generate", assistant.menu_generate),
+    path("api/menu/<int:generation_id>", assistant.menu_status),
     path("api/menu/<int:generation_id>/feedback", assistant.menu_feedback),
 ]
 for page in set(pages.TITLES) - {"home", "reset", "analytics"}:

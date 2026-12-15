@@ -1,19 +1,24 @@
 import json
+import logging
 import os
 from datetime import timedelta
 from uuid import UUID
 
 from django.conf import settings
 from django.db import transaction
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
 from studio.accounts import DEFAULT_PREFS, throttle
 from studio.kitchen import valid_id
+from studio.menu_jobs import MenuQueueFull, enqueue_menu, fail_if_stale
 from studio.models import Conversation, Log, MenuGeneration, Message, Notice
 from studio.services import agent, photo
-from studio.services.menu_generation import generate as generate_menu, generation_payload, menu_defaults
+from studio.services.menu_generation import generation_payload, menu_defaults, validate_input
 from studio.services.common import Problem, body, choice, endpoint, event, number, profile, title
+
+logger = logging.getLogger(__name__)
 
 NEUTRAL = {
     "welcome": "Добро пожаловать! Можно начать с одного блюда, которое вы сегодня ели.",
@@ -157,6 +162,15 @@ def menu_config(req):
     return menu_defaults(req.user)
 
 
+def _menu_job_response(generation):
+    status = 202 if generation.status == MenuGeneration.Status.PENDING else 200
+    return JsonResponse(
+        generation_payload(generation),
+        status=status,
+        json_dumps_params={"ensure_ascii": False},
+    )
+
+
 @endpoint("POST")
 def menu_generate(req):
     d = body(req)
@@ -164,20 +178,59 @@ def menu_generate(req):
         request_id = UUID(str(d.get("requestId")))
     except (ValueError, TypeError, AttributeError):
         raise Problem("Обновите форму генератора и повторите запрос.")
-    existing = MenuGeneration.objects.filter(user=req.user, request_id=request_id).first()
+
+    existing = MenuGeneration.objects.filter(
+        user=req.user,
+        request_id=request_id,
+    ).first()
     if existing:
-        if existing.status == MenuGeneration.Status.COMPLETED:
-            return generation_payload(existing)
-        raise Problem("Этот запрос уже обрабатывался. Сформируйте новое меню.", 409)
+        return _menu_job_response(fail_if_stale(existing))
+
+    # Ошибки формы возвращаем сразу, не создавая фоновое задание.
+    payload = validate_input(req.user, d)
     throttle(f"menu:{req.user.pk}", 5, 3600)
+    generation, created = MenuGeneration.objects.get_or_create(
+        user=req.user,
+        request_id=request_id,
+        defaults={
+            "status": MenuGeneration.Status.PENDING,
+            "request_payload": payload,
+            "is_test": profile(req.user).is_test,
+        },
+    )
+    if not created:
+        return _menu_job_response(fail_if_stale(generation))
+
     event(req.user, "menu_generation_started")
     try:
-        result = generate_menu(req.user, d, request_id)
-    except Problem:
+        enqueue_menu(generation.pk)
+    except MenuQueueFull:
+        generation.status = MenuGeneration.Status.FAILED
+        generation.error = "Очередь генерации заполнена. Повторите запрос через несколько минут."
+        generation.completed = timezone.now()
+        generation.save(update_fields=["status", "error", "completed", "updated"])
         event(req.user, "menu_generation_failed")
-        raise
-    event(req.user, "menu_generation_completed")
-    return result
+        raise Problem(generation.error, 503)
+    except Exception:
+        generation.status = MenuGeneration.Status.FAILED
+        generation.error = "Не удалось запустить генерацию. Повторите запрос."
+        generation.completed = timezone.now()
+        generation.save(update_fields=["status", "error", "completed", "updated"])
+        event(req.user, "menu_generation_failed")
+        logger.exception("Could not enqueue menu generation: id=%s", generation.pk)
+        raise Problem(generation.error, 503)
+
+    return _menu_job_response(generation)
+
+
+@endpoint("GET")
+def menu_status(req, generation_id):
+    generation = get_object_or_404(
+        MenuGeneration,
+        user=req.user,
+        pk=valid_id(generation_id),
+    )
+    return generation_payload(fail_if_stale(generation))
 
 
 @endpoint("POST")

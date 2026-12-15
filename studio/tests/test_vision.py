@@ -136,6 +136,31 @@ class RecognizeImageTest(SimpleTestCase):
         self.assertProblem(502, mock.patch("studio.services.vision.urlopen", side_effect=URLError("down")))
 
 
+@mock.patch.dict("os.environ", {
+    **ENV,
+    "MENU_MODEL": "test/fast-text-model",
+    "MENU_TIMEOUT": "12",
+    "MENU_MAX_TOKENS": "1234",
+})
+class MenuCompleteJsonTest(SimpleTestCase):
+    def test_menu_model_timeout_and_token_limit(self):
+        with fake_urlopen(reply('{"meals": []}')) as opener:
+            result = vision.complete_json("system", "user")
+
+        self.assertEqual(result, {"meals": []})
+        request = opener.call_args.args[0]
+        payload = json.loads(request.data)
+        self.assertEqual(payload["model"], "test/fast-text-model")
+        self.assertEqual(payload["max_tokens"], 1234)
+        self.assertEqual(opener.call_args.kwargs["timeout"], 12)
+
+    def test_menu_timeout_returns_controlled_503(self):
+        with mock.patch("studio.services.vision.urlopen", side_effect=URLError("down")):
+            with self.assertRaises(Problem) as ctx:
+                vision.complete_json("system", "user")
+        self.assertEqual(ctx.exception.status, 503)
+
+
 class NotConfiguredTest(SimpleTestCase):
     @mock.patch.dict("os.environ", {"PHOTO_API_URL": "", "PHOTO_MODEL": ""})
     def test_friendly_message(self):
