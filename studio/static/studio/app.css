@@ -1726,3 +1726,71 @@ body[data-page="analytics"] .workspace {
     border-top: 0;
   }
 }
+/* ИИ-нутрициолог: переключение режимов и генератор меню */
+.segmented {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 18px;
+}
+.menu-targets,
+.menu-totals {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.menu-meal-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+.checkline {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.menu-totals > div {
+  display: grid;
+  gap: 2px;
+  padding: 13px;
+  border-radius: 12px;
+  background: #f0f4eb;
+}
+.menu-totals strong {
+  font: 1.65rem var(--serif);
+}
+.menu-totals small,
+.menu-meal .muted {
+  color: var(--muted);
+}
+.menu-meal {
+  padding: 18px;
+}
+.menu-meal ul,
+.menu-meal ol {
+  margin: 0;
+  padding-left: 22px;
+}
+.menu-meal li + li {
+  margin-top: 4px;
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 20px;
+  padding: 5px 11px;
+  font-size: .82rem;
+  font-weight: 600;
+}
+.pill.success { background: #e2eddf; color: #205443; }
+.pill.warning { background: #faf0e3; color: #78452f; }
+#menu-result-wrap { margin-top: 20px; }
+#menu-rating { margin-top: 8px; }
+@media (max-width: 650px) {
+  .menu-targets,
+  .menu-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .segmented .btn { flex: 1; }
+}

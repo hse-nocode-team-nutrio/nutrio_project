@@ -183,3 +183,11 @@ cd nutrio_project
 
 Дневник, калькулятор и рецепты работают сразу. Для распознавания фотографий локально задайте `PHOTO_API_URL`, `PHOTO_MODEL` и `PHOTO_API_KEY` по образцу `.env.example`. Ключи и пароли хранятся в окружении. [Инструкция по настройке фотоанализа](https://github.com/hse-nocode-team-nutrio/nutrio_project/blob/feature/nutrio-v2/docs/photo-recognition.md)
 
+## Генератор меню
+
+Бизнес-логика, API, аналитика и ограничения первой версии описаны
+в [docs/menu-generation.md](docs/menu-generation.md).
+
+Генератор находится во вкладке «Мой нутрициолог»
+и использует общую конфигурацию ИИ-сервиса с фотоанализом.
+

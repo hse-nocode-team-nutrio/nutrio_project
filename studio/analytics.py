@@ -1,10 +1,10 @@
 from collections import Counter, defaultdict
 from datetime import timedelta
 
-from django.db.models import Q
+from django.db.models import Avg, Q
 from django.utils import timezone
 
-from studio.models import Activity, Profile
+from studio.models import Activity, MenuGeneration, Profile
 from studio.services.common import Problem, body, choice, endpoint, event, iso_day
 
 FEATURE_EVENTS = {
@@ -12,6 +12,7 @@ FEATURE_EVENTS = {
     "recipes": {"recipe_created"},
     "photo": {"photo_analysis_started"},
     "chat": {"agent_message_sent"},
+    "menu": {"menu_generation_completed"},
 }
 MAX_PERIOD_DAYS = 366
 
@@ -30,6 +31,16 @@ def report(start, end, is_test):
         .values_list("user_id", "kind", "at")
     )
     counts = Counter(kind for _, kind, _ in rows)
+    menu_rows = MenuGeneration.objects.filter(
+        is_test=is_test, created__date__range=(start, end), status=MenuGeneration.Status.COMPLETED
+    ).exclude(Q(user__is_staff=True) | Q(user__is_superuser=True))
+    menu_generated = menu_rows.count()
+    menu_accepted = menu_rows.filter(accepted=True).count()
+    menu_rejected = menu_rows.filter(accepted=False).count()
+    menu_compliant = menu_rows.filter(within_target=True).count()
+    rated_menus = menu_rows.exclude(rating__isnull=True)
+    menu_rated = rated_menus.count()
+    menu_rating = rated_menus.aggregate(value=Avg("rating"))["value"]
     states = {}
     registration_days = {}
     activity_days = defaultdict(set)
@@ -121,6 +132,14 @@ def report(start, end, is_test):
         "chatUsers": len(feature_users["chat"]),
         "chatResponses": counts["agent_response_received"],
         "chatResponseRate": ratio(counts["agent_response_received"], counts["agent_message_sent"]),
+        "menuGenerated": menu_generated,
+        "menuAccepted": menu_accepted,
+        "menuRejected": menu_rejected,
+        "menuAcceptanceRate": ratio(menu_accepted, menu_generated),
+        "menuCompliant": menu_compliant,
+        "menuComplianceRate": ratio(menu_compliant, menu_generated),
+        "menuRated": menu_rated,
+        "menuAverageRating": round(menu_rating, 2) if menu_rating is not None else None,
         "popupShown": counts["agent_popup_shown"],
         "popupClicks": counts["agent_popup_clicked"],
         "popupRate": ratio(counts["agent_popup_clicked"], counts["agent_popup_shown"]),

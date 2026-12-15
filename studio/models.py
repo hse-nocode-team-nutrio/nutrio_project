@@ -96,3 +96,52 @@ class Notice(models.Model):
     code = models.CharField(max_length=32)
     at = models.DateTimeField(auto_now_add=True)
     action = models.CharField(max_length=12, blank=True)
+
+class MenuGeneration(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending", "В обработке"
+        COMPLETED = "completed", "Завершено"
+        FAILED = "failed", "Ошибка"
+
+    user = models.ForeignKey(
+        USER,
+        on_delete=models.CASCADE,
+        related_name="menu_generations"
+    )
+    request_id = models.UUIDField()
+    status = models.CharField(
+        max_length=12,
+        choices=Status,
+        default=Status.PENDING
+    )
+
+    targets = models.JSONField(default=dict)
+    menu = models.JSONField(default=dict)
+    totals = models.JSONField(default=dict)
+
+    within_target = models.BooleanField(null=True)
+    accepted = models.BooleanField(null=True)
+
+    rating = models.PositiveSmallIntegerField(null=True)
+    comment = models.CharField(max_length=500, blank=True)
+
+    is_test = models.BooleanField(default=False)
+
+    created = models.DateTimeField(auto_now_add=True)
+    completed = models.DateTimeField(null=True)
+    decided = models.DateTimeField(null=True)
+    rated = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "request_id"],
+                name="studio_unique_menu_request"
+            )
+        ]
+        indexes = [
+            models.Index(
+                fields=["user", "created"],
+                name="studio_men_user_id_6caef2_idx"
+            )
+        ]

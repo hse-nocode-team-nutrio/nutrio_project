@@ -21,7 +21,7 @@ from urllib.request import Request, urlopen
 
 from studio.services.common import Problem
 
-NOT_CONFIGURED = "Сервис распознавания пока не подключён. Вы можете добавить ингредиенты вручную."
+NOT_CONFIGURED = "ИИ-сервис пока не подключён. Проверьте PHOTO_API_URL, PHOTO_API_KEY и PHOTO_MODEL."
 MAX_RESPONSE = 512_000
 
 SYSTEM_PROMPT = """Ты — помощник приложения для подсчёта калорий. Тебе присылают фотографию.
@@ -159,4 +159,46 @@ def recognize_image(image: bytes, *, system_prompt=SYSTEM_PROMPT, user_prompt=US
         reply = json.loads(raw)
     except (ValueError, UnicodeError):
         raise Problem("Сервис распознавания вернул некорректный JSON.", 502)
+    return parse_answer(reply)
+
+
+def complete_json(system_prompt: str, user_prompt: str) -> dict:
+    """Выполняет текстовый запрос к тому же OpenAI-совместимому провайдеру."""
+    url, key, model, timeout = _settings()
+    payload = {
+        "model": model,
+        "temperature": 0.3,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+    request = Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "Authorization": f"Bearer {key}",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            raw = response.read(MAX_RESPONSE + 1)
+    except HTTPError as error:
+        if error.code == 429:
+            raise Problem("Превышен лимит запросов к ИИ. Попробуйте позже.", 429)
+        if error.code in (401, 403):
+            raise Problem("ИИ-сервис отклонил ключ доступа. Проверьте PHOTO_API_KEY.", 502)
+        raise Problem("ИИ-сервис не смог сформировать меню.", 502)
+    except (URLError, TimeoutError, OSError):
+        raise Problem("ИИ-сервис временно недоступен. Повторите запрос.", 502)
+    if len(raw) > MAX_RESPONSE:
+        raise Problem("Ответ ИИ-сервиса слишком большой.", 502)
+    try:
+        reply = json.loads(raw)
+    except (ValueError, UnicodeError):
+        raise Problem("ИИ-сервис вернул некорректный ответ.", 502)
     return parse_answer(reply)
