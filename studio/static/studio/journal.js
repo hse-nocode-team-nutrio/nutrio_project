@@ -162,7 +162,7 @@ export async function journal() {
             "assistant",
             "chat",
             "Спросить нутрициолога",
-            "ИИ-нутрициолог в разработке",
+            "Питание и записи дневника",
           ],
         ]
           .map(
@@ -171,7 +171,7 @@ export async function journal() {
           )
           .join("")}</div>`
       : balance(d)
-  }<div class="split">${mealList(d)}<section class="card shelf stack"><div class="line">${face}<h2>Nutrio</h2></div><p>Хотите разобраться в своих показателях КБЖУ?</p>${link("/assistant", "Открыть чат", "outline", "chat")}</section></div></div>`;
+  }<div class="split">${mealList(d)}<section class="card shelf stack"><div class="line">${face}<h2>Nutrio</h2></div><p>Хотите разобраться в своих показателях КБЖУ?</p>${link("/assistant?explain=1&date=" + encodeURIComponent(day), "Объяснить мой день", "outline", "chat")}</section></div></div>`;
   $$("[data-recipes-for]", root).forEach(button => {
     button.onclick = async () => {
       const meal = button.dataset.recipesFor;

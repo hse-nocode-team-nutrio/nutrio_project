@@ -19,6 +19,9 @@ import {
   entryPath,
   id,
   fmt,
+  today,
+  params,
+  field,
 } from "./ui.js";
 
 export async function photo() {
@@ -157,20 +160,27 @@ export async function photo() {
   clear();
 }
 const questions = [
-  "Что приготовить сегодня на ужин?",
-  "Как сделать питание разнообразнее?",
+  "Составь мне личное меню на день из морепродуктов и овощей",
+  "Проанализируй мой рацион за последнюю неделю",
+  "Как скорректировать мои блюда под цели КБЖУ?",
+  "Что такое клетчатка и в каких продуктах она есть?",
   "Объясни мои показатели КБЖУ",
-  "Проанализируй мой дневник питания за сегодня",
 ];
-export async function chat(requested = null, fresh = false, initialMode = "chat") {
+function sourceLinks(sources = []) {
+  const links = sources.filter(s => s.url?.startsWith("https://")).map(s =>
+    `<a href="${e(s.url)}" target="_blank" rel="noopener noreferrer">${e(s.title)}</a>`);
+  return links.length ? `<small><br>Источники: ${links.join(" · ")}</small>` : "";
+}
+
+export async function chat(requested = null, fresh = false, day = params.get("date") || today) {
   const data = await api(
     "/api/assistant/chat" + (requested ? "?id=" + requested : ""),
   );
-  if (fresh) {
+  if (fresh || (requested == null && params.get("explain") === "1")) {
     data.id = null;
     data.messages = [];
   }
-  let mode = initialMode;
+  let mode = "chat";
 
   function tabs() {
     return `<div class="segmented" role="group" aria-label="Режим ИИ-нутрициолога"><button type="button" class="btn ${mode === "chat" ? "primary" : "outline"}" id="mode-chat" aria-pressed="${mode === "chat"}">ИИ-ассистент</button><button type="button" class="btn ${mode === "menu" ? "primary" : "outline"}" id="mode-menu" aria-pressed="${mode === "menu"}">Генератор меню</button></div>`;
@@ -178,30 +188,42 @@ export async function chat(requested = null, fresh = false, initialMode = "chat"
 
   function bindTabs() {
     $("#mode-chat").onclick = () => { mode = "chat"; renderChat(); };
-    $("#mode-menu").onclick = () => { mode = "menu"; renderMenu(); };
+    $("#mode-menu").onclick = () => { day = $("[name=date]")?.value || day; mode = "menu"; renderMenu().catch(error => { mode = "chat"; renderChat(); toast(error.message); }); };
   }
 
   function renderChat() {
-    root.innerHTML = `${head("Мой нутрициолог", "Личный чат о питании, продуктах и вашем дневнике.")}${tabs()}<div class="split"><section class="card stack"><div class="line">${face}<div><h2>Nutrio</h2><small class="muted">Помощник по питанию</small></div></div>${!data.messages.length ? "<p>Здравствуйте! О чём вы хотите поговорить?</p>" : ""}<div class="chat-log" id="messages" role="log" aria-label="Сообщения диалога">${data.messages.map((m) => `<div class="bubble ${m.role === "user" ? "user" : ""}">${e(m.body)}${m.sources?.length ? `<small><br>Источники: ${e(m.sources.map((s) => s.id + " · " + s.version).join(", "))}</small>` : ""}</div>`).join("")}</div><form class="stack"><label>Сообщение<textarea name="message" rows="3" maxlength="2400" required placeholder="Напишите Nutrio…"></textarea></label><small class="muted">При отправке настроенная модель получает вопрос, пищевые ограничения и соответствующую часть профиля.</small>${errors}<div class="between">${submit("Отправить")}<span id="thinking" class="muted" hidden>Готовится ответ…</span></div></form></section><aside class="card stack"><h2>Начать разговор</h2><div class="chips">${questions.map((q, i) => `<button class="chip" data-question="${i}">${e(q)}</button>`).join("")}</div><hr class="divider"><h3>История диалогов</h3><div class="stack">${data.conversations.map((c) => `<button class="textbtn" data-conv="${c.id}">${e(c.title)}</button>`).join("") || '<p class="hint">Здесь появятся сохранённые диалоги.</p>'}</div><div class="actions">${btn("new-chat", "Новый диалог", "outline small")}${btn("clear-chat", "Удалить историю", "ghost small")}</div></aside></div>`;
+    root.innerHTML = `${head("Мой нутрициолог", "Личный чат о питании, продуктах и вашем дневнике.")}${tabs()}<div class="split"><section class="card stack"><div class="line">${face}<div><h2>Nutrio</h2><small class="muted">Помощник по питанию</small></div></div>${!data.messages.length ? "<p>Здравствуйте! О чём вы хотите поговорить?</p>" : ""}<div class="chat-log" id="messages" role="log" aria-label="Сообщения диалога">${data.messages.map((m) => `<div class="bubble ${m.role === "user" ? "user" : ""}">${e(m.body)}${sourceLinks(m.sources)}</div>`).join("")}</div><form class="stack">${field("date", "День дневника", day, "date", "required")}<label>Сообщение<textarea name="message" rows="3" maxlength="2400" required placeholder="Напишите Nutrio…"></textarea></label><small class="muted">Для личных вопросов Nutrio передаёт модели профиль и нужные записи дневника, а для составления меню — подходящие продукты каталога. Итоги КБЖУ рассчитывает приложение. Общие ответы проверяются по MedlinePlus, ВОЗ и NIH.</small>${errors}<div class="between">${submit("Отправить")}<span id="thinking" class="muted" hidden>Готовится ответ…</span></div></form></section><aside class="card stack"><h2>Начать разговор</h2><div class="chips">${questions.map((q, i) => `<button class="chip" data-question="${i}">${e(q)}</button>`).join("")}</div><hr class="divider"><h3>История диалогов</h3><div class="stack">${data.conversations.map((c) => `<button class="textbtn" data-conv="${c.id}">${e(c.title)}</button>`).join("") || '<p class="hint">Здесь появятся сохранённые диалоги.</p>'}</div><div class="actions">${btn("new-chat", "Новый диалог", "outline small")}${btn("clear-chat", "Удалить историю", "ghost small")}</div></aside></div>`;
     bindTabs();
     const input = $("[name=message]");
-    $$ ("[data-question]").forEach((b) => (b.onclick = () => {
-      input.value = questions[+b.dataset.question];
-      input.focus();
-    }));
-    $$ ("[data-conv]").forEach((b) => (b.onclick = () => chat(b.dataset.conv, false, "chat")));
-    $("#new-chat").onclick = () => chat(null, true, "chat");
-    $("#clear-chat").onclick = () => confirmAction(
-      "Удалить историю?", "Все сохранённые диалоги будут удалены.", async () => {
-        await api("/api/assistant/chat", { action: "clear" });
-        await chat(null, false, "chat");
-      },
+    const dateInput = $("[name=date]");
+    if (!requested && !fresh && params.get("explain") === "1") input.value = "Объясни мои показатели КБЖУ";
+    $$("[data-question]").forEach(
+      (b) =>
+        (b.onclick = () => {
+          input.value = questions[+b.dataset.question];
+          input.focus();
+        }),
     );
+    $$("[data-conv]").forEach((b) => (b.onclick = () => chat(b.dataset.conv, false, dateInput.value)));
+    $("#new-chat").onclick = () => chat(null, true, dateInput.value);
+    $("#clear-chat").onclick = () =>
+      confirmAction(
+        "Удалить историю?",
+        "Все сохранённые диалоги будут удалены.",
+        async () => {
+          await api("/api/assistant/chat", { action: "clear" });
+          await chat();
+        },
+      );
     formSubmit($("form", root), async (d) => {
       $("#thinking").hidden = false;
       try {
-        const r = await api("/api/assistant/chat", { id: data.id, message: d.message });
-        await chat(r.id, false, "chat");
+        const r = await api("/api/assistant/chat", {
+          id: data.id,
+          message: d.message,
+          date: d.date,
+        });
+        await chat(r.id, false, d.date);
       } finally {
         const t = $("#thinking");
         if (t) t.hidden = true;
@@ -231,6 +253,7 @@ export async function chat(requested = null, fresh = false, initialMode = "chat"
 
   async function renderMenu() {
     const config = await api("/api/menu");
+    if (mode !== "menu") return;
     const target = config.targets || {};
     const mealOptions = Object.entries(config.meals || {});
     root.innerHTML = `${head("Мой нутрициолог", "Личный чат о питании, продуктах и вашем дневнике.")}${tabs()}<section class="card stack"><div><h2>Генератор меню на день</h2><p class="muted">Укажите цели и выберите приёмы пищи. Nutrio составит меню из продуктов своего каталога и самостоятельно пересчитает КБЖУ.</p></div><form id="menu-form" class="stack"><div class="grid menu-targets">${[["kcal", "Калорийность, ккал"], ["protein", "Белки, г"], ["fat", "Жиры, г"], ["carbs", "Углеводы, г"]].map(([key, label]) => `<label>${label}<input type="number" name="${key}" min="1" max="10000" step="0.1" value="${target[key] ?? ""}" placeholder="${key === "kcal" ? "Например, 2000" : "Укажите цель"}" required></label>`).join("")}</div><fieldset class="stack"><legend>Приёмы пищи</legend><div class="menu-meal-options">${mealOptions.map(([key, label], index) => `<label class="checkline"><input type="checkbox" name="meals" value="${e(key)}" ${index < 4 ? "checked" : ""}><span>${e(label)}</span></label>`).join("")}</div><small class="muted">Выберите от двух до шести приёмов пищи.</small></fieldset><label>Пожелания к меню (необязательно)<textarea name="preferences" rows="3" maxlength="500" placeholder="Например: простые блюда, без рыбы, готовка до 30 минут"></textarea></label>${config.allergens?.length ? `<p class="warn">В профиле указаны аллергены: ${e(config.allergens.join(", "))}. Генератор постарается их исключить, но проверяйте состав продуктов самостоятельно.</p>` : ""}<div class="error" role="alert"></div><div class="actions">${submit("Сгенерировать меню")}</div><small class="muted">Генерация может занять до минуты. Не закрывайте страницу во время обработки.</small></form></section><div id="menu-result-wrap"></div>`;
@@ -249,6 +272,7 @@ export async function chat(requested = null, fresh = false, initialMode = "chat"
       button.textContent = "Составляем меню…";
       try {
         const result = await api("/api/menu/generate", payload);
+        if (!form.isConnected) return;
         $("#menu-result-wrap").innerHTML = resultMarkup(result);
         bindResult(result);
       } finally {
@@ -273,8 +297,7 @@ export async function chat(requested = null, fresh = false, initialMode = "chat"
     if ($("#menu-again")) $("#menu-again").onclick = () => renderMenu();
   }
 
-  if (mode === "menu") await renderMenu();
-  else renderChat();
+  renderChat();
 }
 export async function notice() {
   if (
