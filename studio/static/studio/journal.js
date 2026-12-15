@@ -89,17 +89,140 @@ export function portionForm(
   });
 }
 function balance(d) {
-  const energy = d.totals.kcal,
-    target = d.targets.kcal;
-  return `<section class="card stack"><div class="between"><h2>Дневной баланс</h2>${link("/profile", "Мои цели", "ghost small")}</div><div class="balance-body"><div class="ring" style="--progress:${target ? Math.min(100, (energy / target) * 100) : 0}%"><div><b>${fmt(energy, 0)}</b><small>${target ? "из " + fmt(target) + " ккал" : "ккал записано"}</small></div></div><div class="bars">${keys
-    .slice(1)
-    .map(
-      (k, i) =>
-        `<p><span>${labels[i + 1]}</span><b>${fmt(d.totals[k])} / ${fmt(d.targets[k])} г</b></p><progress aria-label="${labels[i + 1]}" aria-valuetext="${fmt(d.totals[k])} из ${fmt(d.targets[k])} г" style="--bar:${["var(--green)", "var(--copper)", "var(--teal)"][i]}" value="${Math.min(d.totals[k], d.targets[k] || 1)}" max="${d.targets[k] || 1}"></progress>`,
-    )
-    .join(
-      "",
-    )}</div></div><p class="hint">${!d.logs.length ? "За этот день пока нет записей." : target ? (energy > target ? "Выше ориентира по записям на " : "До ориентира по записям ") + fmt(Math.abs(target - energy), 0) + " ккал." : "Можно установить дневную цель в профиле."}</p></section>`;
+    const nutrients = [
+    {
+      key: "kcal",
+      label: "Калории",
+      unit: "ккал",
+      color: "var(--green)",
+    },
+    {
+      key: "protein",
+      label: "Белки",
+      unit: "г",
+      color: "var(--green)",
+      hint: "Помогают строить и восстанавливать мышцы и ткани."
+    },
+    {
+      key: "fat",
+      label: "Жиры",
+      unit: "г",
+      color: "var(--copper)",
+      hint: "Дают энергию и помогают усваивать витамины."
+    },
+    {
+      key: "carbs",
+      label: "Углеводы",
+      unit: "г",
+      color: "var(--teal)",
+      hint: "Основной источник энергии для организма."
+    },
+  ];
+
+  const energy = d.totals.kcal;
+  const target = d.targets.kcal;
+
+  const analysis = nutrients
+    .filter(n => n.key !== "kcal")
+    .map(n => {
+      const value = Number(d.totals[n.key] || 0);
+      const goal = Number(d.targets[n.key] || 0);
+
+      if (!goal) {
+        return {
+          label: n.label,
+          message: "Дневная цель не установлена."
+        };
+      }
+
+      const difference = goal - value;
+      const percent = Math.round(value / goal * 100);
+
+      if (difference > 0) {
+        return {
+          label: n.label,
+          message: `Выполнено ${percent}%. Осталось ${fmt(difference)} ${n.unit}.`
+        };
+      }
+
+      if (difference < 0) {
+        return {
+          label: n.label,
+          message: `Цель превышена на ${fmt(Math.abs(difference))} ${n.unit} (${percent}% выполнения).`
+        };
+      }
+
+      return {
+        label: n.label,
+        message: "Дневная цель достигнута."
+      };
+    });
+
+  const analysisSummary = !d.logs.length
+    ? "Добавьте продукты в дневник, чтобы получить анализ."
+    : analysis.map(item =>
+        `<p><b>${e(item.label)}:</b> ${e(item.message)}</p>`
+      ).join("");
+
+
+  return `<section class="card stack">
+    <div class="between">
+      <h2>Дневной баланс</h2>
+      ${link("/profile", "Мои цели", "ghost small")}
+    </div>
+
+    <div class="balance-body">
+      <div class="ring" style="--progress:${
+        target ? Math.min(100, (energy / target) * 100) : 0
+      }%">
+        <div>
+          <b>${fmt(energy, 0)}</b>
+          <small>${target ? "из " + fmt(target) + " ккал" : "ккал записано"}</small>
+        </div>
+      </div>
+
+      <div class="bars">
+        ${nutrients.map(n => {
+          const value = Number(d.totals[n.key] || 0);
+          const goal = Number(d.targets[n.key] || 0);
+          const percent = goal ? Math.round(value / goal * 100) : 0;
+
+          return `
+            <div class="nutrient-progress">
+              <p>
+                <span class="nutrient-label">
+  ${n.hint
+    ? `<button type="button" class="metric-hint" data-nutrient="${n.key}" title="${e(n.hint)}" aria-label="Подробнее: ${e(n.label)}">${n.label} ⓘ</button>`
+    : n.label}
+</span>
+                <b>${fmt(value)} / ${goal ? fmt(goal) : "—"} ${n.unit}</b>
+              </p>
+              <progress
+                aria-label="${n.label}"
+                value="${goal ? Math.min(value, goal) : 0}"
+                max="${goal || 1}"
+                style="--bar:${n.color}">
+              </progress>
+              <small>${goal ? percent + "% от дневной нормы" : "Цель не установлена"}</small>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    </div>
+
+    
+    <p class="hint">
+      ${!d.logs.length
+        ? "За этот день пока нет записей."
+        : "Баланс рассчитан по продуктам, добавленным в дневник."}
+    </p>
+
+    <section class="nutrition-analysis">
+      <h3>Интерпретация дневного баланса</h3>
+      ${analysisSummary}
+    </section>
+
+  </section>`;
 }
 function chart(week) {
   const values = week.filter((w) => w.value != null),
@@ -172,6 +295,29 @@ export async function journal() {
           .join("")}</div>`
       : balance(d)
   }<div class="split">${mealList(d)}<section class="card shelf stack"><div class="line">${face}<h2>Nutrio</h2></div><p>Хотите разобраться в своих показателях КБЖУ?</p>${link("/assistant", "Открыть чат", "outline", "chat")}</section></div></div>`;
+  const nutrientDetails = {
+  protein: {
+    title: "Белки",
+    text: "Нужны для роста и восстановления мышц и тканей, а также для работы иммунной системы. Источники: мясо, рыба, яйца, творог и бобовые."
+  },
+  fat: {
+    title: "Жиры",
+    text: "Дают энергию, участвуют в работе гормональной системы и помогают усваивать витамины A, D, E и K. Источники: орехи, авокадо, масла и рыба."
+  },
+  carbs: {
+    title: "Углеводы",
+    text: "Основной источник энергии для мозга и мышц. Источники: крупы, фрукты, овощи, хлеб и картофель."
+  }
+};
+
+  $$("[data-nutrient]", root).forEach(button => {
+    button.onclick = () => {
+      const item = nutrientDetails[button.dataset.nutrient];
+      if (!item) return;
+
+      modal(item.title, `<p>${e(item.text)}</p>`);
+    };
+  });
   $$("[data-recipes-for]", root).forEach(button => {
     button.onclick = async () => {
       const meal = button.dataset.recipesFor;

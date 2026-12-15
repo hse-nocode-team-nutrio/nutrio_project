@@ -163,11 +163,11 @@ def personal(req):
                 p.answers.update(validate_step(step, d, p.answers))
                 p.step = max(p.step, step + 1)
             else:
-                p.targets = manual(d.get("targets")) if d.get("manual") else estimate(p.answers)
-                if p.answers.get("goal") != "healthy" and not (
-                    d.get("manual") or d.get("useMaintenance") is True
-                ):
-                    p.targets = {}
+                p.targets = (
+                    manual(d.get("targets"))
+                    if d.get("manual")
+                    else estimate(p.answers)
+                )
                 p.complete = True
                 if p.targets:
                     event(req.user, "nutrition_target_calculated")

@@ -1726,3 +1726,13 @@ body[data-page="analytics"] .workspace {
     border-top: 0;
   }
 }
+.metric-hint {
+    cursor: help;
+    border-bottom: 1px dashed currentColor;
+    text-decoration: none;
+}
+
+.metric-hint:hover,
+.metric-hint:focus {
+    color: var(--accent);
+}
