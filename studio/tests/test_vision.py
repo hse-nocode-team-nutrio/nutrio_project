@@ -154,6 +154,14 @@ class MenuCompleteJsonTest(SimpleTestCase):
         self.assertEqual(payload["max_tokens"], 1234)
         self.assertEqual(opener.call_args.kwargs["timeout"], 12)
 
+    def test_menu_uses_json_without_reasoning_for_nemotron(self):
+        with mock.patch.dict("os.environ", {"MENU_MODEL": "nvidia/nemotron-3.5-super-vl:free"}):
+            with fake_urlopen(reply('{"meals": []}')) as opener:
+                vision.complete_json("system", "user")
+        payload = json.loads(opener.call_args.args[0].data)
+        self.assertEqual(payload["reasoning"], {"enabled": False})
+        self.assertEqual(payload["response_format"], {"type": "json_object"})
+
     def test_menu_timeout_returns_controlled_503(self):
         with mock.patch("studio.services.vision.urlopen", side_effect=URLError("down")):
             with self.assertRaises(Problem) as ctx:

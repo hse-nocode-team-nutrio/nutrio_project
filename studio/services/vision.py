@@ -203,6 +203,8 @@ def complete_json(system_prompt: str, user_prompt: str) -> dict:
             {"role": "user", "content": user_prompt},
         ],
     }
+    if model == "nvidia/nemotron-3.5-super-vl:free":
+        payload["reasoning"] = {"enabled": False}
     request = Request(
         url,
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -248,4 +250,7 @@ def complete_json(system_prompt: str, user_prompt: str) -> dict:
         reply = json.loads(raw)
     except (ValueError, UnicodeError):
         raise Problem("ИИ-сервис вернул некорректный ответ.", 502)
-    return parse_answer(reply)
+    try:
+        return parse_answer(reply)
+    except Problem as exc:
+        raise Problem("ИИ вернул неполное меню. Попробуйте сформировать его ещё раз.", 502) from exc
