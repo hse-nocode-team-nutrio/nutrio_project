@@ -1,5 +1,5 @@
 {
-  "name": "nutrio-local",
+  "name": "nutrio-main-local",
   "private": true,
   "scripts": {
     "dev": "python start.py"

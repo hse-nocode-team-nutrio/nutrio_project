@@ -186,8 +186,13 @@ def recognize_image(image: bytes, *, system_prompt=SYSTEM_PROMPT, user_prompt=US
     try:
         reply = json.loads(raw)
     except (ValueError, UnicodeError):
+        logger.warning("Vision provider returned invalid JSON (%s bytes)", len(raw))
         raise Problem("Сервис распознавания вернул некорректный JSON.", 502)
-    return parse_answer(reply)
+    try:
+        return parse_answer(reply)
+    except Problem:
+        logger.warning("Vision provider returned unexpected format (%s bytes)", len(raw))
+        raise
 
 
 def complete_json(system_prompt: str, user_prompt: str) -> dict:
@@ -249,8 +254,10 @@ def complete_json(system_prompt: str, user_prompt: str) -> dict:
     try:
         reply = json.loads(raw)
     except (ValueError, UnicodeError):
+        logger.warning("Menu provider returned invalid JSON (%s bytes)", len(raw))
         raise Problem("ИИ-сервис вернул некорректный ответ.", 502)
     try:
         return parse_answer(reply)
     except Problem as exc:
+        logger.warning("Menu provider returned unexpected format (%s bytes)", len(raw))
         raise Problem("ИИ вернул неполное меню. Попробуйте сформировать его ещё раз.", 502) from exc
