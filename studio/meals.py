@@ -10,3 +10,9 @@ def meal_options(answers, recorded=()):
     names = answers.get("mealNames", {})
     visible = set(list(MEAL_LABELS)[:count]).union(recorded)
     return {key: names.get(key, label) for key, label in MEAL_LABELS.items() if key in visible}
+
+
+def selected_snacks(menu):
+    options = menu.get("snackOptions", [])
+    index = menu.get("snackIndex", -1)
+    return options[index] if 0 <= index < len(options) else []

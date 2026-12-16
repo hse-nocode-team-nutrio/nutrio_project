@@ -1,3 +1,4 @@
+import { openRecipe } from "./recipe-guide.js";
 import { favoriteButton, favoritesPicker } from "./favorites.js";
 import {
   $,
@@ -384,7 +385,11 @@ export async function foods() {
   }
   const { recipes } = await api("/api/recipes");
   $("#library").innerHTML =
-    `<div class="between"><h2>Мои блюда</h2>${link(entryPath("/calculator"), "Создать блюдо", "primary", "plus")}</div>${recipes.map((r, i) => `<article class="list-item stack"><div class="between"><h3>${e(r.name)}</h3><button data-star="${i}" class="iconbtn" aria-label="Избранное: ${e(r.name)}" aria-pressed="${r.favorite}">${icon("heart")}</button></div><small>${e(r.ingredients.map((s) => s.name + " · " + fmt(s.grams) + " г").join(" / "))}</small><p>${nutrients(r.totals)}<br><small>${r.portions} порц. · ингредиенты ${fmt(r.ingredients.reduce((s, x) => s + x.grams, 0))} г · ${e(r.created)}</small></p><div class="actions"><button class="btn primary small" data-log="${i}">В дневник</button>${link(entryPath("/calculator?recipe=" + r.id), "Редактировать", "outline small")}${link(entryPath("/calculator?recipe=" + r.id + "&copy=1"), "Дублировать", "soft small")}</div></article>`).join("") || '<p class="empty">Сохраните своё первое блюдо в калькуляторе, чтобы снова добавить его одним действием.</p>'}`;
+    `<div class="between"><h2>Мои блюда</h2>${link(entryPath("/calculator"), "Создать блюдо", "primary", "plus")}</div>${recipes.map((r, i) => `<article class="list-item stack"><div class="between"><h3>${e(r.name)}</h3><button data-star="${i}" class="iconbtn" aria-label="Избранное: ${e(r.name)}" aria-pressed="${r.favorite}">${icon("heart")}</button></div><small>${e(r.ingredients.map((s) => s.name + " · " + fmt(s.grams) + " г").join(" / "))}</small><p>${nutrients(r.totals)}<br><small>${r.portions} порц. · ингредиенты ${fmt(r.ingredients.reduce((s, x) => s + x.grams, 0))} г · ${e(r.created)}</small></p><div class="actions"><button class="btn primary small" data-log="${i}">В дневник</button>${r.guide ? `<button class="btn outline small" data-guide="${i}" aria-haspopup="dialog">Рецепт</button>` : ""}${link(entryPath("/calculator?recipe=" + r.id), "Редактировать", "outline small")}${link(entryPath("/calculator?recipe=" + r.id + "&copy=1"), "Дублировать", "soft small")}</div></article>`).join("") || '<p class="empty">Сохраните своё первое блюдо в калькуляторе, чтобы снова добавить его одним действием.</p>'}`;
+  $$("[data-guide]").forEach(button => {
+    const r = recipes[button.dataset.guide];
+    button.onclick = () => openRecipe({...r.guide, ingredients:r.ingredients, totals:r.totals});
+  });
   $$("[data-star]").forEach(
     (b) =>
       (b.onclick = async () => {

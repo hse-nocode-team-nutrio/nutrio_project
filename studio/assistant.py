@@ -15,6 +15,7 @@ from studio.kitchen import valid_id
 from studio.menu_jobs import MenuQueueFull, enqueue_menu, fail_if_stale
 from studio.models import Conversation, Log, MenuGeneration, Message, Notice
 from studio.services import agent, photo
+from studio.services.menu_balance import day_totals
 from studio.services.menu_generation import (
     generation_payload,
     menu_defaults,
@@ -247,7 +248,14 @@ def menu_feedback(req, generation_id):
             status=MenuGeneration.Status.COMPLETED,
         )
         action = d.get("action")
-        if action in ("accept", "reject"):
+        if action == "snacks":
+            options = generation.menu.get("snackOptions", [])
+            if generation.accepted is not None or not options:
+                raise Problem("Перекусы в этом меню уже нельзя изменить.", 409)
+            generation.menu["snackIndex"] = number(d.get("index"), -1, len(options) - 1, "Вариант", integer=True)
+            generation.totals, generation.within_target = day_totals(generation.menu, generation.targets)
+            generation.save(update_fields=["menu", "totals", "within_target", "updated"])
+        elif action in ("accept", "reject"):
             if generation.accepted is not None:
                 raise Problem("Решение по этому меню уже сохранено.", 409)
             if action == "accept":
