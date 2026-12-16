@@ -122,47 +122,69 @@ function balance(d) {
   const energy = d.totals.kcal;
   const target = d.targets.kcal;
 
-  const analysis = nutrients
-    .filter(n => n.key !== "kcal")
-    .map(n => {
-      const value = Number(d.totals[n.key] || 0);
-      const goal = Number(d.targets[n.key] || 0);
+  
+  const analysis = nutrients.map(n => {
+    const value = Number(d.totals[n.key] || 0);
+    const goal = Number(d.targets[n.key] || 0);
 
-      if (!goal) {
-        return {
-          label: n.label,
-          message: "Дневная цель не установлена."
-        };
-      }
-
-      const difference = goal - value;
-      const percent = Math.round(value / goal * 100);
-
-      if (difference > 0) {
-        return {
-          label: n.label,
-          message: `Выполнено ${percent}%. Осталось ${fmt(difference)} ${n.unit}.`
-        };
-      }
-
-      if (difference < 0) {
-        return {
-          label: n.label,
-          message: `Цель превышена на ${fmt(Math.abs(difference))} ${n.unit} (${percent}% выполнения).`
-        };
-      }
-
+    if (!goal) {
       return {
-        label: n.label,
-        message: "Дневная цель достигнута."
+        ...n,
+        value,
+        goal,
+        percent: null,
+        remaining: null,
+        status: "no-goal",
+        message: "Дневной ориентир не установлен."
       };
-    });
+    }
+
+    const difference = goal - value;
+    const percent = Math.round(value / goal * 100);
+
+    if (difference < 0) {
+      return {
+        ...n,
+        value,
+        goal,
+        percent,
+        remaining: 0,
+        status: "exceeded",
+        message: `Превышение на ${fmt(Math.abs(difference))} ${n.unit}.`
+      };
+    }
+
+    if (difference === 0) {
+      return {
+        ...n,
+        value,
+        goal,
+        percent,
+        remaining: 0,
+        status: "reached",
+        message: "Дневной ориентир достигнут."
+      };
+    }
+
+    return {
+      ...n,
+      value,
+      goal,
+      percent,
+      remaining: difference,
+      status: "in-progress",
+      message: `Осталось ${fmt(difference)} ${n.unit}.`
+    };
+  });
+
+  const exceeded = analysis.filter(n => n.status === "exceeded");
 
   const analysisSummary = !d.logs.length
     ? "Добавьте продукты в дневник, чтобы получить анализ."
-    : analysis.map(item =>
-        `<p><b>${e(item.label)}:</b> ${e(item.message)}</p>`
-      ).join("");
+    : exceeded.length
+      ? "Есть превышение дневного ориентира: " +
+        exceeded.map(n => n.label.toLowerCase()).join(", ") + "."
+      : "На данный момент превышений дневных ориентиров нет.";
 
 
   return `<section class="card stack">
@@ -217,11 +239,20 @@ function balance(d) {
         : "Баланс рассчитан по продуктам, добавленным в дневник."}
     </p>
 
-    <section class="nutrition-analysis">
-      <h3>Интерпретация дневного баланса</h3>
-      ${analysisSummary}
-    </section>
+    
+<section class="nutrition-analysis">
+  <h3>Интерпретация дневного баланса</h3>
 
+  <p class="hint">${e(analysisSummary)}</p>
+
+  ${analysis.map(n => `
+    <p>
+      <b>${e(n.label)}:</b>
+      ${n.percent === null
+        ? e(n.message)
+        : `Выполнено ${n.percent}%. ${e(n.message)}`}
+    </p>
+  `).join("")}
   </section>`;
 }
 function chart(week) {
