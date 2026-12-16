@@ -7,7 +7,7 @@ from uuid import UUID
 
 from django.core.exceptions import RequestDataTooBig
 from django.db import OperationalError, transaction
-from django.http import Http404, JsonResponse
+from django.http import Http404, HttpResponseBase, JsonResponse
 
 from studio.models import Activity, Profile, Receipt
 
@@ -98,7 +98,10 @@ def endpoint(*methods, public=False, onboarding=False):
                     raise Problem("Сессия завершилась. Войдите снова.", 401)
                 if not public and not onboarding and not profile(req.user).complete:
                     raise Problem("Завершите персональную анкету.", 403)
-                return JsonResponse(func(req, *args, **kwargs), json_dumps_params={"ensure_ascii": False})
+                result = func(req, *args, **kwargs)
+                if isinstance(result, HttpResponseBase):
+                    return result
+                return JsonResponse(result, json_dumps_params={"ensure_ascii": False})
             except Problem as exc:
                 return JsonResponse({"error": exc.message}, status=exc.status)
             except Http404:

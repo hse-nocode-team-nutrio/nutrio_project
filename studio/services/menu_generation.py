@@ -3,15 +3,18 @@
 import json
 
 from nutrition.models import Favorite, Food
-from studio.kitchen import CATEGORIES, composition, food_dict, normalized, sum_rows
+from studio.kitchen import CATEGORIES, food_dict, normalized, portion, sum_rows
 from studio.meals import meal_options
-from studio.models import MenuGeneration
 from studio.services.common import Problem, number, profile
 from studio.services.targets import KEYS, manual
 from studio.services.vision import complete_json
-from django.utils import timezone
 
 TOLERANCE = 0.15
+CATEGORY_FOOD_LIMIT = 5
+PERSONAL_FOOD_LIMIT = 30
+UNCLASSIFIED_FOOD_LIMIT = 20
+FAVORITE_FOOD_LIMIT = 40
+CATALOG_LIMIT = 100
 
 
 def menu_defaults(user):
@@ -29,9 +32,8 @@ def menu_defaults(user):
     }
 
 
-def generate(user, data, request_id):
+def _validate(user, data):
     p = profile(user)
-
     targets = manual(data.get("targets"))
 
     if set(targets) != set(KEYS):
@@ -60,6 +62,44 @@ def generate(user, data, request_id):
 
     preferences = preferences.strip()
 
+    return p, {
+        "targets": targets,
+        "meals": meal_keys,
+        "preferences": preferences,
+    }
+
+
+def validate_input(user, data):
+    """Проверяет форму до создания фонового задания."""
+    return _validate(user, data)[1]
+
+
+def _composition_from_catalog(rows, catalog_by_id):
+    """Пересчитывает ингредиенты без повторных запросов к удалённой БД."""
+    checked = []
+    for row in rows:
+        item = catalog_by_id[row["foodId"]]
+        grams = row["grams"]
+        checked.append({
+            "foodId": item["id"],
+            "name": item["name"],
+            "grams": grams,
+            "per100": item["per100"],
+            "override": False,
+            "totals": portion(item["per100"], grams / 100),
+            "allergens": item["allergens"],
+        })
+    return checked, sum_rows([row["totals"] for row in checked])
+
+
+def generate(user, data):
+    """Формирует результат без создания записи MenuGeneration."""
+    p, validated = _validate(user, data)
+    targets = validated["targets"]
+    meal_keys = validated["meals"]
+    preferences = validated["preferences"]
+    allowed_meals = meal_options(p.answers)
+
     available = Food.available(user).select_related("detail")
 
     selected = {}
@@ -70,31 +110,31 @@ def generate(user, data, request_id):
     for category in CATEGORIES:
         for food in available.filter(
             detail__category=category
-        ).order_by("name", "pk")[:12]:
+        ).order_by("name", "pk")[:CATEGORY_FOOD_LIMIT]:
             selected[food.pk] = food
 
     for food in available.filter(
         owner=user
-    ).order_by("name", "pk")[:60]:
+    ).order_by("name", "pk")[:PERSONAL_FOOD_LIMIT]:
         selected[food.pk] = food
 
     for food in available.filter(
         detail__isnull=True
-    ).order_by("name", "pk")[:40]:
+    ).order_by("name", "pk")[:UNCLASSIFIED_FOOD_LIMIT]:
         selected[food.pk] = food
 
     favorite_ids = Favorite.objects.filter(
         user=user
-    ).values_list("food_id", flat=True)[:60]
+    ).values_list("food_id", flat=True)[:FAVORITE_FOOD_LIMIT]
 
     for food in available.filter(pk__in=list(favorite_ids)):
         selected[food.pk] = food
 
-    foods = list(selected.values())[:220]
+    foods = list(selected.values())[:CATALOG_LIMIT]
 
     if not foods:
         foods = list(
-            available.order_by("name", "pk")[:250]
+            available.order_by("name", "pk")[:CATALOG_LIMIT]
         )
 
     if not foods:
@@ -127,6 +167,7 @@ def generate(user, data, request_id):
         "Сформируй ровно по одному блюду на каждый запрошенный приём пищи, "
         "в исходном порядке. "
         "Граммовки должны быть положительными числами. "
+        "Для каждого блюда верни не более двух коротких шагов приготовления. "
         "Учитывай цели по калориям и БЖУ, но не заявляй о точном соответствии — "
         "Nutrio пересчитает показатели. "
         "Не используй продукты, содержащие перечисленные аллергены; "
@@ -182,6 +223,11 @@ def generate(user, data, request_id):
 
     result_meals = []
     all_rows = []
+    allergen_risks = {
+        normalized(value)
+        for value in known_allergens
+        if isinstance(value, str)
+    }
 
     for raw, expected_key in zip(raw_meals, meal_keys):
 
@@ -246,16 +292,10 @@ def generate(user, data, request_id):
                 "grams": grams
             })
 
-        checked, totals = composition(
-            user,
-            {"ingredients": rows}
+        checked, totals = _composition_from_catalog(
+            rows,
+            catalog_by_id
         )
-
-        allergen_risks = {
-            normalized(value)
-            for value in known_allergens
-            if isinstance(value, str)
-        }
 
         if any(
             normalized(allergen) in allergen_risks
@@ -276,10 +316,10 @@ def generate(user, data, request_id):
             steps = []
 
         steps = [
-            step.strip()[:300]
+            step.strip()[:160]
             for step in steps
             if isinstance(step, str) and step.strip()
-        ][:6]
+        ][:2]
 
         result_meals.append(
             {
@@ -302,19 +342,12 @@ def generate(user, data, request_id):
         for key in KEYS
     )
 
-    generation = MenuGeneration.objects.create(
-        user=user,
-        request_id=request_id,
-        status=MenuGeneration.Status.COMPLETED,
-        targets=targets,
-        menu={"meals": result_meals},
-        totals=totals,
-        within_target=within_target,
-        is_test=p.is_test,
-        completed=timezone.now(),
-    )
-
-    return generation_payload(generation)
+    return {
+        "targets": targets,
+        "menu": {"meals": result_meals},
+        "totals": totals,
+        "within_target": within_target,
+    }
 
 
 def generation_payload(generation):
@@ -327,4 +360,5 @@ def generation_payload(generation):
         "withinTarget": generation.within_target,
         "accepted": generation.accepted,
         "rating": generation.rating,
+        "error": generation.error or None,
     }

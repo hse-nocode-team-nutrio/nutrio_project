@@ -115,9 +115,13 @@ class MenuGeneration(models.Model):
         default=Status.PENDING
     )
 
+    # Вход сохраняется до запуска фоновой задачи, чтобы HTTP-запрос
+    # не ждал ответа языковой модели.
+    request_payload = models.JSONField(default=dict)
     targets = models.JSONField(default=dict)
     menu = models.JSONField(default=dict)
     totals = models.JSONField(default=dict)
+    error = models.CharField(max_length=500, blank=True)
 
     within_target = models.BooleanField(null=True)
     accepted = models.BooleanField(null=True)
@@ -128,6 +132,7 @@ class MenuGeneration(models.Model):
     is_test = models.BooleanField(default=False)
 
     created = models.DateTimeField(auto_now_add=True)
+    updated = models.DateTimeField(auto_now=True)
     completed = models.DateTimeField(null=True)
     decided = models.DateTimeField(null=True)
     rated = models.DateTimeField(null=True)

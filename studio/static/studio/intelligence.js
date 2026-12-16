@@ -181,14 +181,26 @@ export async function chat(requested = null, fresh = false, day = params.get("da
     data.messages = [];
   }
   let mode = "chat";
+  let menuPollSeq = 0;
 
   function tabs() {
     return `<div class="segmented" role="group" aria-label="Режим ИИ-нутрициолога"><button type="button" class="btn ${mode === "chat" ? "primary" : "outline"}" id="mode-chat" aria-pressed="${mode === "chat"}">ИИ-ассистент</button><button type="button" class="btn ${mode === "menu" ? "primary" : "outline"}" id="mode-menu" aria-pressed="${mode === "menu"}">Генератор меню</button></div>`;
   }
 
   function bindTabs() {
-    $("#mode-chat").onclick = () => { mode = "chat"; renderChat(); };
-    $("#mode-menu").onclick = () => { day = $("[name=date]")?.value || day; mode = "menu"; renderMenu().catch(error => { mode = "chat"; renderChat(); toast(error.message); }); };
+    $("#mode-chat").onclick = () => { menuPollSeq++; mode = "chat"; renderChat(); };
+    $("#mode-menu").onclick = async () => {
+      if (mode === "menu") return;
+      day = $("[name=date]")?.value || day;
+      mode = "menu";
+      try {
+        await renderMenu();
+      } catch (error) {
+        mode = "chat";
+        renderChat();
+        toast(error.message);
+      }
+    };
   }
 
   function renderChat() {
@@ -251,12 +263,29 @@ export async function chat(requested = null, fresh = false, day = params.get("da
     return `<section class="stack" id="menu-result"><div class="between"><div><h2>Ваше меню на день</h2><p class="muted">Показатели рассчитаны Nutrio по каталогу продуктов.</p></div><span class="pill ${result.withinTarget ? "success" : "warning"}">${result.withinTarget ? "Цели соблюдены" : "Есть отклонение от целей"}</span></div><div class="grid menu-totals"><div><strong>${fmt(totals.kcal, 0)}</strong><small>ккал</small></div><div><strong>${fmt(totals.protein)}</strong><small>Белки, г</small></div><div><strong>${fmt(totals.fat)}</strong><small>Жиры, г</small></div><div><strong>${fmt(totals.carbs)}</strong><small>Углеводы, г</small></div></div><p class="hint">${result.withinTarget ? "Все четыре показателя находятся в пределах ±15% от заданных целей." : "Меню отклоняется от одной или нескольких целей более чем на 15%. Вы можете принять его или запросить другой вариант."}</p>${mealsHtml}${actionHtml}<div class="actions">${btn("menu-again", "Составить другое меню", "outline")}</div></section>`;
   }
 
+  async function waitForMenu(job, pollSeq) {
+    const deadline = Date.now() + 6 * 60 * 1000;
+    let result = job;
+    while (pollSeq === menuPollSeq && Date.now() < deadline) {
+      if (result.status === "completed") return result;
+      if (result.status === "failed") {
+        throw Error(result.error || "Не удалось сформировать меню. Повторите запрос.");
+      }
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      if (pollSeq !== menuPollSeq) return null;
+      result = await api(`/api/menu/${job.id}`);
+    }
+    if (pollSeq !== menuPollSeq) return null;
+    throw Error("Генерация заняла слишком много времени. Повторите запрос немного позже.");
+  }
+
   async function renderMenu() {
+    const pollSeq = ++menuPollSeq;
     const config = await api("/api/menu");
-    if (mode !== "menu") return;
+    if (pollSeq !== menuPollSeq) return;
     const target = config.targets || {};
     const mealOptions = Object.entries(config.meals || {});
-    root.innerHTML = `${head("Мой нутрициолог", "Личный чат о питании, продуктах и вашем дневнике.")}${tabs()}<section class="card stack"><div><h2>Генератор меню на день</h2><p class="muted">Укажите цели и выберите приёмы пищи. Nutrio составит меню из продуктов своего каталога и самостоятельно пересчитает КБЖУ.</p></div><form id="menu-form" class="stack"><div class="grid menu-targets">${[["kcal", "Калорийность, ккал"], ["protein", "Белки, г"], ["fat", "Жиры, г"], ["carbs", "Углеводы, г"]].map(([key, label]) => `<label>${label}<input type="number" name="${key}" min="1" max="10000" step="0.1" value="${target[key] ?? ""}" placeholder="${key === "kcal" ? "Например, 2000" : "Укажите цель"}" required></label>`).join("")}</div><fieldset class="stack"><legend>Приёмы пищи</legend><div class="menu-meal-options">${mealOptions.map(([key, label], index) => `<label class="checkline"><input type="checkbox" name="meals" value="${e(key)}" ${index < 4 ? "checked" : ""}><span>${e(label)}</span></label>`).join("")}</div><small class="muted">Выберите от двух до шести приёмов пищи.</small></fieldset><label>Пожелания к меню (необязательно)<textarea name="preferences" rows="3" maxlength="500" placeholder="Например: простые блюда, без рыбы, готовка до 30 минут"></textarea></label>${config.allergens?.length ? `<p class="warn">В профиле указаны аллергены: ${e(config.allergens.join(", "))}. Генератор постарается их исключить, но проверяйте состав продуктов самостоятельно.</p>` : ""}<div class="error" role="alert"></div><div class="actions">${submit("Сгенерировать меню")}</div><small class="muted">Генерация может занять до минуты. Не закрывайте страницу во время обработки.</small></form></section><div id="menu-result-wrap"></div>`;
+    root.innerHTML = `${head("Мой нутрициолог", "Личный чат о питании, продуктах и вашем дневнике.")}${tabs()}<section class="card stack"><div><h2>Генератор меню на день</h2><p class="muted">Укажите цели и выберите приёмы пищи. Nutrio составит меню из продуктов своего каталога и самостоятельно пересчитает КБЖУ.</p></div><form id="menu-form" class="stack"><div class="grid menu-targets">${[["kcal", "Калорийность, ккал"], ["protein", "Белки, г"], ["fat", "Жиры, г"], ["carbs", "Углеводы, г"]].map(([key, label]) => `<label>${label}<input type="number" name="${key}" min="1" max="10000" step="0.1" value="${target[key] ?? ""}" placeholder="${key === "kcal" ? "Например, 2000" : "Укажите цель"}" required></label>`).join("")}</div><fieldset class="stack"><legend>Приёмы пищи</legend><div class="menu-meal-options">${mealOptions.map(([key, label], index) => `<label class="checkline"><input type="checkbox" name="meals" value="${e(key)}" ${index < 4 ? "checked" : ""}><span>${e(label)}</span></label>`).join("")}</div><small class="muted">Выберите от двух до шести приёмов пищи.</small></fieldset><label>Пожелания к меню (необязательно)<textarea name="preferences" rows="3" maxlength="500" placeholder="Например: простые блюда, без рыбы, готовка до 30 минут"></textarea></label>${config.allergens?.length ? `<p class="warn">В профиле указаны аллергены: ${e(config.allergens.join(", "))}. Генератор постарается их исключить, но проверяйте состав продуктов самостоятельно.</p>` : ""}<div class="error" role="alert"></div><div class="actions">${submit("Сгенерировать меню")}</div><small class="muted">Генерация выполняется в фоне. Оставайтесь на этой вкладке — результат появится автоматически.</small></form></section><div id="menu-result-wrap"></div>`;
     bindTabs();
     formSubmit($("#menu-form"), async (values) => {
       const form = $("#menu-form");
@@ -271,8 +300,9 @@ export async function chat(requested = null, fresh = false, day = params.get("da
       const button = $("button[type=submit]", form);
       button.textContent = "Составляем меню…";
       try {
-        const result = await api("/api/menu/generate", payload);
-        if (!form.isConnected) return;
+        const job = await api("/api/menu/generate", payload);
+        const result = await waitForMenu(job, pollSeq);
+        if (!form.isConnected || !result || pollSeq !== menuPollSeq) return;
         $("#menu-result-wrap").innerHTML = resultMarkup(result);
         bindResult(result);
       } finally {

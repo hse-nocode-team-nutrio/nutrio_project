@@ -1,11 +1,14 @@
+from datetime import timedelta
 from uuid import uuid4
 from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase
+from django.utils import timezone
 
-from nutrition.models import Food
+from nutrition.models import Favorite, Food
+from studio.menu_jobs import run_menu_generation
 from studio.models import FoodDetail, MenuGeneration
 from studio.services.common import profile
 
@@ -51,8 +54,21 @@ class MenuGenerationApiTests(TestCase):
             food=self.food,
             category="Крупы и злаки"
         )
+        # Избранное гарантированно попадает в компактный каталог prompt.
+        Favorite.objects.create(user=self.user, food=self.food)
 
         self.client.force_login(self.user)
+
+        # В API-тестах фоновая задача выполняется немедленно в том же потоке.
+        close_connections = mock.patch("studio.menu_jobs.close_old_connections")
+        close_connections.start()
+        self.addCleanup(close_connections.stop)
+        enqueue = mock.patch(
+            "studio.assistant.enqueue_menu",
+            side_effect=run_menu_generation,
+        )
+        self.enqueue_mock = enqueue.start()
+        self.addCleanup(enqueue.stop)
 
         self.request_id = str(uuid4())
 
@@ -100,6 +116,17 @@ class MenuGenerationApiTests(TestCase):
             ]
         }
 
+    def start_and_wait(self):
+        response = self.client.post(
+            "/api/menu/generate",
+            self.payload,
+            content_type="application/json"
+        )
+        self.assertEqual(response.status_code, 202, response.content)
+        result = self.client.get(f"/api/menu/{response.json()['id']}")
+        self.assertEqual(result.status_code, 200, result.content)
+        return result
+
     def test_config_returns_profile_targets_and_meals(self):
         response = self.client.get("/api/menu")
 
@@ -122,19 +149,9 @@ class MenuGenerationApiTests(TestCase):
     ):
         complete.return_value = self.ai_result
 
-        response = self.client.post(
-            "/api/menu/generate",
-            self.payload,
-            content_type="application/json"
-        )
-
-        self.assertEqual(
-            response.status_code,
-            200,
-            response.content
-        )
-
+        response = self.start_and_wait()
         result = response.json()
+        self.assertEqual(result["status"], "completed")
 
         self.assertEqual(
             result["totals"],
@@ -162,11 +179,7 @@ class MenuGenerationApiTests(TestCase):
     def test_feedback_accepts_then_records_rating(self, complete):
         complete.return_value = self.ai_result
 
-        generated = self.client.post(
-            "/api/menu/generate",
-            self.payload,
-            content_type="application/json"
-        ).json()
+        generated = self.start_and_wait().json()
 
         accepted = self.client.post(
             f"/api/menu/{generated['id']}/feedback",
@@ -225,21 +238,11 @@ class MenuGenerationApiTests(TestCase):
 
         complete.return_value = bad
 
-        response = self.client.post(
-            "/api/menu/generate",
-            self.payload,
-            content_type="application/json"
-        )
+        response = self.start_and_wait()
+        result = response.json()
 
-        self.assertEqual(
-            response.status_code,
-            502
-        )
-
-        self.assertEqual(
-            MenuGeneration.objects.count(),
-            0
-        )
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(MenuGeneration.objects.count(), 1)
 
     def test_invalid_targets_are_rejected_before_provider_call(self):
         self.payload["targets"].pop("protein")
@@ -274,18 +277,66 @@ class MenuGenerationApiTests(TestCase):
 
         complete.return_value = self.ai_result
 
-        response = self.client.post(
+        response = self.start_and_wait()
+        result = response.json()
+
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(MenuGeneration.objects.count(), 1)
+
+    def test_same_request_id_returns_existing_job_without_second_run(self):
+        self.enqueue_mock.side_effect = None
+
+        first = self.client.post(
+            "/api/menu/generate",
+            self.payload,
+            content_type="application/json"
+        )
+        second = self.client.post(
             "/api/menu/generate",
             self.payload,
             content_type="application/json"
         )
 
-        self.assertEqual(
-            response.status_code,
-            502
+        self.assertEqual(first.status_code, 202)
+        self.assertEqual(second.status_code, 202)
+        self.assertEqual(first.json()["id"], second.json()["id"])
+        self.assertEqual(MenuGeneration.objects.count(), 1)
+        self.assertEqual(self.enqueue_mock.call_count, 1)
+
+    def test_stale_pending_job_is_marked_failed(self):
+        self.enqueue_mock.side_effect = None
+        created = self.client.post(
+            "/api/menu/generate",
+            self.payload,
+            content_type="application/json"
+        ).json()
+        MenuGeneration.objects.filter(pk=created["id"]).update(
+            updated=timezone.now() - timedelta(hours=1)
         )
 
-        self.assertEqual(
-            MenuGeneration.objects.count(),
-            0
+        result = self.client.get(f"/api/menu/{created['id']}")
+
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()["status"], "failed")
+        self.assertIn("прервана", result.json()["error"])
+
+    def test_user_cannot_poll_another_users_job(self):
+        self.enqueue_mock.side_effect = None
+        created = self.client.post(
+            "/api/menu/generate",
+            self.payload,
+            content_type="application/json"
+        ).json()
+        other = User.objects.create_user(
+            "other-menu@example.com",
+            "other-menu@example.com",
+            "pass-12345"
         )
+        other_profile = profile(other)
+        other_profile.complete = True
+        other_profile.save()
+        self.client.force_login(other)
+
+        result = self.client.get(f"/api/menu/{created['id']}")
+
+        self.assertEqual(result.status_code, 404)
