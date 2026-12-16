@@ -125,6 +125,11 @@ class MenuGeneration(models.Model):
 
     within_target = models.BooleanField(null=True)
     accepted = models.BooleanField(null=True)
+    saved_recipes = models.ManyToManyField(
+        Recipe,
+        blank=True,
+        related_name="menu_generations",
+    )
 
     rating = models.PositiveSmallIntegerField(null=True)
     comment = models.CharField(max_length=500, blank=True)

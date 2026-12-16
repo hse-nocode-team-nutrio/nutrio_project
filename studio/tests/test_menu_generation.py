@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from nutrition.models import Favorite, Food
 from studio.menu_jobs import run_menu_generation
-from studio.models import FoodDetail, MenuGeneration
+from studio.models import FoodDetail, MenuGeneration, Recipe
 from studio.services.common import profile
 
 
@@ -172,7 +172,7 @@ class MenuGenerationApiTests(TestCase):
 
         self.assertEqual(
             complete.call_count,
-            1
+            2
         )
 
     @mock.patch("studio.services.menu_generation.complete_json")
@@ -193,9 +193,47 @@ class MenuGenerationApiTests(TestCase):
             accepted.content
         )
 
-        self.assertTrue(
-            accepted.json()["accepted"]
+        accepted_data = accepted.json()
+        self.assertTrue(accepted_data["accepted"])
+        self.assertEqual(
+            {recipe["name"] for recipe in accepted_data["savedRecipes"]},
+            {
+                "Завтрак. Блюдо 0",
+                "Обед. Блюдо 1",
+                "Ужин. Блюдо 2",
+                "Перекус. Блюдо 3",
+            },
         )
+
+        recipes = list(Recipe.objects.order_by("pk"))
+        self.assertEqual(len(recipes), 4)
+        self.assertEqual(recipes[0].portions, 1)
+        self.assertEqual(recipes[0].ingredients, generated["menu"]["meals"][0]["ingredients"])
+        self.assertEqual(recipes[0].totals, generated["menu"]["meals"][0]["totals"])
+
+        repeated = self.client.post(
+            f"/api/menu/{generated['id']}/feedback",
+            {"action": "accept"},
+            content_type="application/json"
+        )
+        self.assertEqual(repeated.status_code, 409)
+        self.assertEqual(Recipe.objects.count(), 4)
+
+        added = self.client.post(
+            "/api/diary",
+            {
+                "requestId": str(uuid4()),
+                "recipeId": recipes[0].pk,
+                "recipeRevision": recipes[0].revision,
+                "day": "2026-12-12",
+                "meal": "breakfast",
+                "amount": 1,
+            },
+            content_type="application/json"
+        )
+        self.assertEqual(added.status_code, 200, added.content)
+        self.assertEqual(added.json()["log"]["name"], "Завтрак. Блюдо 0")
+        self.assertEqual(added.json()["log"]["method"], "recipe")
 
         rated = self.client.post(
             f"/api/menu/{generated['id']}/feedback",

@@ -15,7 +15,12 @@ from studio.kitchen import valid_id
 from studio.menu_jobs import MenuQueueFull, enqueue_menu, fail_if_stale
 from studio.models import Conversation, Log, MenuGeneration, Message, Notice
 from studio.services import agent, photo
-from studio.services.menu_generation import generation_payload, menu_defaults, validate_input
+from studio.services.menu_generation import (
+    generation_payload,
+    menu_defaults,
+    save_menu_recipes,
+    validate_input,
+)
 from studio.services.common import Problem, body, choice, endpoint, event, number, profile, title
 
 logger = logging.getLogger(__name__)
@@ -245,6 +250,8 @@ def menu_feedback(req, generation_id):
         if action in ("accept", "reject"):
             if generation.accepted is not None:
                 raise Problem("Решение по этому меню уже сохранено.", 409)
+            if action == "accept":
+                save_menu_recipes(generation)
             generation.accepted = action == "accept"
             generation.decided = timezone.now()
             generation.save(update_fields=["accepted", "decided"])
