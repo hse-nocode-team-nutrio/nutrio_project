@@ -230,7 +230,7 @@ def complete_json(system_prompt: str, user_prompt: str) -> dict:
             error.code,
             round((time.monotonic() - started) * 1000),
         )
-        if error.code == 429:
+        if error.code in (402, 429):
             raise Problem("Превышен лимит запросов к ИИ. Попробуйте позже.", 429)
         if error.code in (401, 403):
             raise Problem("ИИ-сервис отклонил ключ доступа. Проверьте MENU_API_KEY или PHOTO_API_KEY.", 502)
@@ -256,6 +256,12 @@ def complete_json(system_prompt: str, user_prompt: str) -> dict:
     except (ValueError, UnicodeError):
         logger.warning("Menu provider returned invalid JSON (%s bytes)", len(raw))
         raise Problem("ИИ-сервис вернул некорректный ответ.", 502)
+    # Some gateways report a provider error inside a successful HTTP response.
+    error = reply.get("error") if isinstance(reply, dict) else None
+    if isinstance(error, dict) and str(error.get("code")) in {
+        "402", "429", "insufficient_quota", "rate_limit_exceeded", "RESOURCE_EXHAUSTED",
+    }:
+        raise Problem("Превышен лимит запросов к ИИ. Попробуйте позже.", 429)
     try:
         return parse_answer(reply)
     except Problem as exc:

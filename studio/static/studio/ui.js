@@ -162,7 +162,7 @@ export function failure(err) {
 export function addMenu() {
   modal(
     "Добавить еду",
-    `<div class="stack">${link(entryPath("/calculator"), "Добавить ингредиенты вручную", "primary", "calculator")} ${link(entryPath("/foods?tab=recipes"), "Выбрать сохранённое блюдо", "outline", "foods")} ${link(entryPath("/photo-analysis"), "Проанализировать фотографию", "outline", "camera")}</div>`,
+    `<div class="stack">${link("/menu", "Составить меню", "outline", "bowl")} ${link(entryPath("/calculator"), "Добавить ингредиенты вручную", "primary", "calculator")} ${link(entryPath("/foods?tab=recipes"), "Выбрать сохранённое блюдо", "outline", "foods")} ${link(entryPath("/photo-analysis"), "Проанализировать фотографию", "outline", "camera")}</div>`,
   );
 }
 export const activityLabels = [
@@ -211,6 +211,7 @@ export const allLinks = [
   ["calculator", "calculator", "Калькулятор КБЖУ"],
   ["photo-analysis", "camera", "Фотоанализ"],
   ["foods", "foods", "Продукты и блюда"],
+  ["menu", "bowl", "Генерация меню"],
   ["assistant", "chat", "ИИ-нутрициолог"],
   ["profile", "profile", "Профиль"],
   ["settings", "settings", "Настройки"],
@@ -230,7 +231,7 @@ export function navigation() {
     ["dashboard", "dashboard", "Главная"],
     ["diary", "diary", "Дневник"],
     ["add", "plus", "Добавить"],
-    ["assistant", "chat", "Nutrio"],
+    ["menu", "bowl", "Меню"],
     ["profile", "profile", "Профиль"],
   ]
     .map(([path, i, label]) =>

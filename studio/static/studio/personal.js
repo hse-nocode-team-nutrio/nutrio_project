@@ -1,4 +1,5 @@
-import { favoriteButton, favoritesPicker } from "./favorites.js";
+import { allergyTiles, readAllergies, tasteProfile, tasteSummary, goalDetails } from "./tastes.js";
+import { bindPickers, pickerMarkup } from "./preferences.js";
 import {
   $,
   $$,
@@ -18,7 +19,6 @@ import {
   activityLabels,
   goalLabels,
   diets,
-  allergens,
   same,
   goalsFields,
   goalValues,
@@ -28,7 +28,6 @@ import {
   modal,
   closeModal,
   face,
-  icon,
 } from "./ui.js";
 
 export function auth() {
@@ -77,16 +76,11 @@ const hints = [
   "Рост и вес нужны для ориентировочного расчёта расхода энергии в покое.",
   "Цель можно изменить позже в профиле.",
   "Выберите описание, близкое к вашей обычной неделе.",
-  "Выберите продукты или добавьте своё название. Этот шаг можно пропустить, нажав «Продолжить».",
-  "Чтобы пропустить этот шаг, нажмите «Продолжить».",
+  "Нажмите на блюдо или введите своё название. Чтобы пропустить шаг, нажмите «Продолжить».",
+  "Любимые блюда скрыты. Отметьте то, что не любите, или нажмите «Продолжить».",
   "Аллергии учитываются отдельно от вкусовых предпочтений.",
   "Проверьте данные и подтвердите ориентиры.",
 ];
-const splitList = (s) =>
-  String(s || "")
-    .split(",")
-    .map((v) => v.trim())
-    .filter(Boolean);
 const choices = (name, items, selected) =>
   `<div class="choices">${items.map(([v, label, h]) => `<label class="choice"><input type="radio" name="${name}" value="${v}" required ${String(v) === String(selected) ? "checked" : ""}><span><b>${e(label)}</b><small>${e(h)}</small></span></label>`).join("")}</div>`;
 function basics(a) {
@@ -104,99 +98,13 @@ function basics(a) {
 function physical(a) {
   return `<div class="form-grid">${field("height", "Рост, см", a.height, "number", 'required min="100" max="250" step="0.1"')}${field("weight", "Вес, кг", a.weight, "number", 'required min="30" max="350" step="0.1"')}</div>`;
 }
-function preferencePicker() {
-  return `<div class="stack"><div class="stack" id="pref-pinned" hidden></div><div class="chips" id="picked"></div>${field("search", "Поиск по каталогу", "", "search", 'autocomplete="off"')}${select("prefCategory", "Категория", [["", "Все категории"]], "")}<div class="actions">${btn("own-pref", "Добавить своё название", "soft small")}</div><div id="pref-options" class="chips"></div>${btn("more-pref", "Ещё продукты", "outline small")}</div>`;
-}
-async function bindPicker(selection) {
-  let pageNo = 1,
-    seq = 0;
-  const input = $("[name=search]");
-  const selected = $("#picked");
-  const category = $("[name=prefCategory]");
-  function draw() {
-    selected.innerHTML = [...selection]
-      .map(
-        (v) =>
-          `<button type="button" class="chip" data-remove="${e(v)}">${e(v)} ×</button>`,
-      )
-      .join("");
-    $$("[data-remove]").forEach(
-      (b) =>
-        (b.onclick = () => {
-          selection.delete(b.dataset.remove);
-          draw();
-        }),
-    );
-    $$("[data-pick]").forEach((b) =>
-      b.setAttribute("aria-pressed", String(selection.has(b.dataset.pick))),
-    );
-  }
-  function toggle(value) {
-    selection.has(value) ? selection.delete(value) : selection.add(value);
-    draw();
-  }
-  await favoritesPicker($("#pref-pinned"), f => toggle(f.name), () => {
-    pageNo = 1;
-    return search();
-  });
-  async function search(append = false) {
-    const n = ++seq;
-    const result = await api(
-      "/api/foods?" +
-        new URLSearchParams({
-          q: input.value,
-          category: category.value,
-          page: pageNo,
-        }),
-    );
-    if (n !== seq || !category.isConnected) return;
-    if (category.options.length === 1)
-      for (const name of result.categories)
-        category.add(new Option(name, name));
-    const html = result.foods
-      .map(
-        (f) =>
-          `<span class="row"><button class="btn selectable small" type="button" data-pick="${e(f.name)}">${icon("leaf")}${e(f.name)}</button>${favoriteButton(f.id, f.name, f.favorite)}</span>`,
-      )
-      .join("");
-    if (append) $("#pref-options").insertAdjacentHTML("beforeend", html);
-    else $("#pref-options").innerHTML = html || "Совпадений нет";
-    $("#more-pref").hidden = pageNo >= result.pages;
-    $$("[data-pick]").forEach(
-      (b) =>
-        (b.onclick = () => {
-          const v = b.dataset.pick;
-          toggle(v);
-        }),
-    );
-    draw();
-  }
-  category.onchange = input.oninput = () => {
-    pageNo = 1;
-    search().catch((ex) => toast(ex.message));
-  };
-  $("#more-pref").onclick = () => {
-    pageNo++;
-    search(true).catch((ex) => toast(ex.message));
-  };
-  $("#own-pref").onclick = () => {
-    if (input.value.trim()) {
-      selection.add(input.value.trim());
-      input.value = "";
-      draw();
-      pageNo = 1;
-      search();
-    } else input.focus();
-  };
-  draw();
-  await search();
-}
 export async function onboarding() {
   let p = await api("/api/profile"),
     step = p.step;
-  async function show() {
-    const a = p.answers,
-      sel = new Set(a[step === 5 ? "likes" : "dislikes"] || []);
+  const drafts = {};
+  function show() {
+    const a = p.answers;
+    const preference = step === 5 ? "likes" : step === 6 ? "dislikes" : null;
     const diet = select("diet", "Тип питания", same(diets), a.diet);
     const goalDesc = [
       "Хочу питаться разнообразно и формировать полезные привычки.",
@@ -245,15 +153,26 @@ export async function onboarding() {
         break;
       case 5:
       case 6:
-        content = preferencePicker();
+        content = pickerMarkup(preference);
         break;
       case 7:
-        content = `<div class="form-grid">${allergens.map((v, i) => check("all" + i, v, a.allergens?.includes(v))).join("")}</div>${check("noAllergy", "Нет известных аллергий", a.allergens?.length === 0)}${field("other", "Другие аллергены через запятую", (a.allergens || []).filter((x) => !allergens.includes(x)).join(", "))}${diet}`;
+        content = `${allergyTiles(a)}${check("noAllergy", "Нет известных аллергий", a.allergens?.length === 0)}${diet}`;
         break;
       case 8:
-        content = `<p><b>${e(a.name)}</b> · ${e(goalLabels[a.goal])}</p><p>Любимые продукты: ${e(a.likes?.join(", ") || "не указаны")}<br>Ограничения: ${e(a.allergens?.join(", ") || "не указаны")} · ${e(a.diet)}</p>${p.estimate.kcal ? metrics(p.estimate) : '<p class="warn">Для указанных параметров нет общей оценки. Можно оставить цели пустыми или ввести ориентиры, согласованные со специалистом.</p>'}${p.estimate.kcal ? `<p class="hint">Расход в покое ${p.estimate.bmr} ккал. Ориентир поддержания — ${p.estimate.kcal} ккал/сут. Изменение веса требует индивидуальной цели.</p>` : ""}${a.goal !== "healthy" && p.estimate.kcal ? check("useMaintenance", "Использовать оценку поддержания как временный ориентир") : ""}${check("manual", "Задать индивидуальные ориентиры")}<div id="own-targets" hidden>${goalsFields(p.estimate)}</div>`;
+        content = `<p><b>${e(a.name)}</b> · Цель питания — ${e(goalLabels[a.goal])}</p>
+          <div class="pref-summary">
+            <p><b>Люблю</b> — ${e(a.likes?.join(", ") || "не указано")}</p>
+            <p><b>Не люблю</b> — ${e(a.dislikes?.join(", ") || "не указано")}</p>
+            <p><b>Аллергены</b> — ${e(a.allergens?.join(", ") || "не указаны")}</p>
+            <p><b>Тип питания</b> — ${e(a.diet)}</p>
+          </div>
+          ${p.estimate.kcal ? `<h3>Оценка для поддержания веса</h3>${metrics(p.estimate)}<p class="hint">Расход в покое — ${p.estimate.bmr} ккал.</p>` : '<p class="warn">Для указанных параметров нет общей оценки.</p>'}
+          ${a.goal !== "healthy" || !p.estimate.kcal ? '<p class="hint">Цель питания сохранится. Дневные ориентиры КБЖУ можно задать сейчас или позже в профиле.</p>' : ""}
+          ${a.goal !== "healthy" && p.estimate.kcal ? check("useMaintenance", "Временно использовать оценку для поддержания веса") : ""}
+          ${check("manual", "Задать индивидуальные ориентиры")}<div id="own-targets" hidden>${goalsFields(p.estimate)}</div>`;
     }
     root.innerHTML = `<section class="card stack"><div class="between"><span class="tag">Персональная анкета</span><small>Шаг ${step} из 8</small></div><progress aria-label="Заполнение анкеты" aria-valuetext="Шаг ${step} из 8" value="${step}" max="8"></progress>${head(stepTitles[step - 1], hints[step - 1])}<form class="stack">${content}${errors}<div class="between">${step > 1 ? btn("back", "Назад", "outline") : btn("leave", "Выйти", "ghost")}${submit(step === 8 ? "Перейти к дневнику питания" : "Продолжить")}</div></form></section>`;
+    const values = preference && bindPickers({ ...a, ...drafts });
     if (step === 1)
       $("#leave").onclick = async () => {
         await api("/api/auth/logout", {});
@@ -261,59 +180,52 @@ export async function onboarding() {
       };
     if (step > 1)
       $("#back").onclick = () => {
+        if ($("form", root).dataset.busy) return;
+        if (preference) drafts[preference] = values(preference);
         step--;
         show();
+        window.scrollTo(0, 0);
       };
     if (step === 7) {
-      $("[name=noAllergy]").onchange = (ev) => {
-        if (ev.target.checked) {
-          allergens.forEach(
-            (v, i) => ($("[name=all" + i + "]").checked = false),
-          );
-          $("[name=other]").value = "";
+      const none = $("[name=noAllergy]");
+      none.onchange = () => {
+        if (!none.checked) return;
+        $$("[name=allergy]").forEach(box => box.checked = false);
+        $("[name=other]").value = "";
+      };
+      $$("[name=allergy], [name=other]").forEach(input => input.oninput = () => none.checked = false);
+    }
+    if (step === 8) {
+      const maintenance = $("[name=useMaintenance]");
+      $("[name=manual]").onchange = (ev) => {
+        $("#own-targets").hidden = !ev.target.checked;
+        if (maintenance && ev.target.checked) maintenance.checked = false;
+      };
+      if (maintenance) maintenance.onchange = () => {
+        if (maintenance.checked) {
+          $("[name=manual]").checked = false;
+          $("#own-targets").hidden = true;
         }
       };
-      allergens.forEach(
-        (v, i) =>
-          ($("[name=all" + i + "]").onchange = () => {
-            $("[name=noAllergy]").checked = false;
-          }),
-      );
     }
-    if (step === 8)
-      $("[name=manual]").onchange = (ev) =>
-        ($("#own-targets").hidden = !ev.target.checked);
     formSubmit($("form", root), async (d) => {
-      if (step === 5 || step === 6)
-        d[step === 5 ? "likes" : "dislikes"] = [...sel];
-      if (step === 7) {
-        d.allergens = [
-          ...allergens.filter((_, i) => d["all" + i]),
-          ...splitList(d.other),
-        ];
-      }
+      if (preference) d[preference] = values(preference);
+      if (step === 7) d.allergens = readAllergies();
       d.manual = d.manual === "on";
       d.useMaintenance = d.useMaintenance === "on";
       d.targets = goalValues(d);
       p = await api("/api/profile", { ...d, step, action: "step" });
+      if (preference) delete drafts[preference];
       if (p.complete) location.assign("/dashboard");
       else {
         step++;
-        await show();
+        show();
         window.scrollTo(0, 0);
       }
     });
-    if (step === 5 || step === 6) await bindPicker(sel);
   }
-  await show();
+  show();
 }
-const listField = (key, label, rows) =>
-  `<label>${e(label)} (по одному в строке)<textarea name="${key}" rows="3">${e((rows || []).join("\n"))}</textarea></label>`;
-const lines = (s) =>
-  String(s || "")
-    .split(/\r?\n/)
-    .map((v) => v.trim())
-    .filter(Boolean);
 export async function personal() {
   const p = await api("/api/profile"),
     a = p.answers;
@@ -360,23 +272,26 @@ export async function personal() {
     };
     return;
   }
-  root.innerHTML = `${head("Личный профиль", p.email)}<section class="card avatar-editor"><span class="avatar">${p.hasAvatar ? '<img src="/api/profile/avatar" alt="Фото профиля">' : e((a.name || "Я").slice(0, 1))}</span><div>${btn("choose-avatar", p.hasAvatar ? "Заменить фото профиля" : "Добавить фото профиля", "outline small", "upload")}<input type="file" id="avatar-file" accept="image/jpeg,image/png,image/webp" hidden><small>JPEG, PNG или WebP · до 8 МБ</small></div></section><div class="split"><form class="card stack"><h2>Анкета</h2>${basics(a)}${physical(a)}${select("goal", "Цель питания", Object.entries(goalLabels), a.goal)}${select(
+  const tastes = new URLSearchParams(location.search).get("tab") === "tastes";
+  const header = `${head("Личный профиль", p.email)}<nav class="actions profile-tabs">
+    ${link("/profile", "Мои данные", tastes ? "outline" : "primary")}
+    ${link("/profile?tab=tastes", "Предпочтения", tastes ? "primary" : "outline")}</nav>`;
+  if (tastes) return tasteProfile(a, header);
+  root.innerHTML = `${header}<section class="card avatar-editor"><span class="avatar">${p.hasAvatar ? '<img src="/api/profile/avatar" alt="Фото профиля">' : e((a.name || "Я").slice(0, 1))}</span><div>${btn("choose-avatar", p.hasAvatar ? "Заменить фото профиля" : "Добавить фото профиля", "outline small", "upload")}<input type="file" id="avatar-file" accept="image/jpeg,image/png,image/webp" hidden><small>JPEG, PNG или WebP · до 8 МБ</small></div></section><div class="split"><form class="card stack"><h2>Анкета</h2>${basics(a)}${physical(a)}${select("goal", "Цель питания", Object.entries(goalLabels), a.goal)}${select(
     "activity",
     "Уровень активности",
     activityLabels.map((v, i) => [i, v]),
     a.activity,
-  )}${field("meals", "Приёмов пищи в день", a.meals, "number", 'min="1" max="16"')}<fieldset><legend>Любимые продукты</legend>${preferencePicker()}</fieldset>${listField("dislikes", "Нелюбимые продукты", a.dislikes)}${listField("allergens", "Аллергены", a.allergens)}${select("diet", "Тип питания", same(diets), a.diet)}${select(
+  )}${field("meals", "Приёмов пищи в день", a.meals, "number", 'min="1" max="16"')}${select(
     "targetMode",
-    "После изменения параметров",
+    "Дневные ориентиры КБЖУ",
     [
-      ["keep", "Сохранить прежние цели"],
+      ["keep", "Оставить без изменений"],
       ["estimate", "Пересчитать ориентиры поддержания"],
-      ["manual", "Задать цели вручную"],
+      ["manual", "Задать КБЖУ вручную"],
     ],
     "keep",
-  )}<div id="own-targets" hidden>${goalsFields(p.targets)}</div>${errors}${submit("Сохранить профиль")}</form><div class="stack"><section class="card stack"><h2>Мои ориентиры</h2>${metrics(p.targets)}${link("/foods?tab=recipes", "Мои блюда")} ${link("/settings", "Открыть настройки")}</section></div></div>`;
-  const liked = new Set(a.likes || []);
-  await bindPicker(liked);
+  )}<div id="own-targets" hidden>${goalsFields(p.targets)}</div>${errors}${submit("Сохранить профиль")}</form><div class="stack"><section class="card stack"><h2>Моя цель</h2><p class="tag">${e(goalLabels[a.goal] || "Не указана")}</p>${goalDetails(a)}<h3>Дневные ориентиры</h3>${p.targets.kcal ? metrics(p.targets) : '<p class="hint">КБЖУ пока не заданы. Выберите способ расчёта в анкете и сохраните профиль.</p>'}${link("/foods?tab=recipes", "Мои блюда")} ${link("/settings", "Открыть настройки")}</section><section class="card stack">${tasteSummary(a)}${link("/profile?tab=tastes","Изменить предпочтения","outline")}</section></div></div>`;
   $("#choose-avatar").onclick = () => $("#avatar-file").click();
   $("#avatar-file").onchange = async ev => {
     const file = ev.target.files[0];
@@ -403,12 +318,9 @@ export async function personal() {
     ($("#own-targets").hidden = ev.target.value !== "manual");
   formSubmit($("form", root), async (d) => {
     await api("/api/profile", {
-      ...a,
       ...d,
       action: "edit",
-      likes: [...liked],
-      dislikes: lines(d.dislikes),
-      allergens: lines(d.allergens),
+      detailsOnly: true,
       targets: goalValues(d),
     });
     await personal();

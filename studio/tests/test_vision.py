@@ -162,6 +162,14 @@ class MenuCompleteJsonTest(SimpleTestCase):
         self.assertEqual(payload["reasoning"], {"enabled": False})
         self.assertEqual(payload["response_format"], {"type": "json_object"})
 
+    def test_menu_provider_quota_errors(self):
+        for response in (mock.patch("studio.services.vision.urlopen", side_effect=http_error(429)),
+                         mock.patch("studio.services.vision.urlopen", side_effect=http_error(402)),
+                         fake_urlopen({"error": {"code": "insufficient_quota"}})):
+            with response, self.assertRaises(Problem) as ctx:
+                vision.complete_json("system", "user")
+            self.assertEqual(ctx.exception.status, 429)
+
     def test_menu_timeout_returns_controlled_503(self):
         with mock.patch("studio.services.vision.urlopen", side_effect=URLError("down")):
             with self.assertRaises(Problem) as ctx:
