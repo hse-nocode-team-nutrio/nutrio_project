@@ -409,6 +409,45 @@ footer {
 .bars b {
   font-variant-numeric: tabular-nums;
 }
+.metric-hint {
+  padding: 0;
+  border-bottom: 1px dashed currentColor;
+  font: inherit;
+}
+.metric-hint:hover,
+.metric-hint:focus-visible {
+  color: var(--green);
+}
+.nutrient-progress + .nutrient-progress {
+  margin-top: 12px;
+}
+.nutrient-progress p {
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+.nutrient-progress progress {
+  display: block;
+  margin: 5px 0;
+}
+.nutrient-progress small {
+  color: var(--muted);
+}
+.nutrition-analysis {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.nutrition-analysis p {
+  margin: 8px 0 0;
+}
+@media (max-width: 560px) {
+  .balance-body {
+    flex-direction: column;
+  }
+  .balance-body .bars {
+    width: 100%;
+  }
+}
 .story {
   align-items: center;
   gap: 7%;
