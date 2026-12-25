@@ -162,7 +162,7 @@ export function failure(err) {
 export function addMenu() {
   modal(
     "Добавить еду",
-    `<div class="stack">${link("/menu", "Составить меню", "outline", "bowl")} ${link(entryPath("/calculator"), "Добавить ингредиенты вручную", "primary", "calculator")} ${link(entryPath("/foods?tab=recipes"), "Выбрать сохранённое блюдо", "outline", "foods")} ${link(entryPath("/photo-analysis"), "Проанализировать фотографию", "outline", "camera")}</div>`,
+    `<div class="stack">${link("/menu", "Составить меню", "outline", "bowl")} ${link(entryPath("/diary?quick=1"), "Найти продукт и ввести граммы", "primary", "search")} ${link(entryPath("/calculator"), "Рецепт по ингредиентам", "outline", "calculator")} ${link(entryPath("/foods?tab=recipes"), "Выбрать сохранённое блюдо", "outline", "foods")} ${link(entryPath("/photo-analysis"), "Проанализировать фотографию", "outline", "camera")}</div>`,
   );
 }
 export const activityLabels = [

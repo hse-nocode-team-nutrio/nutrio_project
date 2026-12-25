@@ -1,3 +1,4 @@
+import { dailyPanel, breakdown, combine, definitions } from "./micros.js";
 import {
   $,
   $$,
@@ -26,20 +27,25 @@ import {
   shift,
   fmt,
   keys,
-  labels,
   goalLabels,
   meals,
   nutrients,
   id,
 } from "./ui.js";
+import { quickAdd } from "./quickadd.js";
 
+// Окно записи блюда в дневник. Если вес блюда известен, спрашиваем один раз:
+// сколько граммов человек съел. Порции не спрашиваем, чтобы не вводить их дважды.
+// weight — вес одной единицы записи в граммах (обычно всё блюдо целиком),
+// reference — КБЖУ этой единицы, чтобы сразу показать, сколько выйдет.
 export function portionForm(
-  { name, weight, amount = 1, day = today, meal = "lunch", mealLabel, method = "add" },
+  { name, weight, amount = 1, day = today, meal = "lunch", mealLabel, method = "add", reference = null, unitLabel = "Всё блюдо" },
   save,
 ) {
   const choices = { ...meals };
   if (mealLabel && !choices[meal]) choices[meal] = mealLabel;
   const selected = choices[meal] ? meal : Object.keys(choices)[0];
+  const byGrams = Number(weight) > 0;
   const m = modal(
     method === "copy"
       ? "Копировать запись"
@@ -47,39 +53,26 @@ export function portionForm(
         ? "Изменить запись"
         : "Добавить в дневник",
     `<form class="stack"><h3>${e(name)}</h3>${
-      weight
-        ? select(
-            "unit",
-            "Единицы",
-            [
-              [1, "Порции"],
-              [2, "Граммы"],
-            ],
-            1,
-          )
-        : ""
-    }${field("amount", "Количество порций", amount, "number", 'required min="0.001" max="10000" step="any"')}<small class="muted">${weight ? "Одна порция — " + fmt(weight) + " г." : "Вес готового блюда не указан. Запись по доле порции."}</small>${field("day", "Дата", day, "date", "required")}${select("meal", "Приём пищи", Object.entries(choices), selected)}${errors}${submit("Сохранить запись")}</form>`,
+      byGrams
+        ? field("grams", "Сколько вы съели, г", Number((amount * weight).toFixed(1)), "number", 'required min="0.1" max="100000" step="any" inputmode="decimal"') +
+          `<small class="muted">${method === "add" ? `${e(unitLabel)} — ${fmt(weight)} г. Если съели часть, впишите свой вес.` : `Сейчас записано ${fmt(amount * weight)} г. Впишите, сколько вы съели на самом деле.`}</small>`
+        : field("amount", "Сколько порций вы съели", amount, "number", 'required min="0.001" max="10000" step="any" inputmode="decimal"') +
+          '<small class="muted">Вес блюда не указан, поэтому запись по порциям: 1 — одна порция, 0.5 — половина.</small>'
+    }<p class="quick-kbju" id="portion-kbju" aria-live="polite"></p>${field("day", "Дата", day, "date", "required")}${select("meal", "Приём пищи", Object.entries(choices), selected)}${errors}${submit("Сохранить запись")}</form>`,
   );
-  const unit = $("[name=unit]", m);
-  if (unit)
-    unit.onchange = () => {
-      const a = $("[name=amount]", m);
-      a.value = Number(
-        (Number(a.value) * (unit.value === "2" ? weight : 1 / weight)).toFixed(
-          5,
-        ),
-      );
-      a.previousSibling.textContent =
-        unit.value === "2" ? "Вес порции, г" : "Количество порций";
-      a.max = unit.value === "2" ? 1000000 : 10000;
-    };
+  const input = $(byGrams ? "[name=grams]" : "[name=amount]", m);
+  const share = () => Number(input.value) / (byGrams ? weight : 1);
+  const preview = () => {
+    const box = $("#portion-kbju", m);
+    if (!reference || !(share() > 0)) return (box.textContent = "");
+    box.textContent = "≈ " + nutrients(Object.fromEntries(keys.map((k) => [k, (reference[k] || 0) * share()])));
+  };
+  input.oninput = preview;
+  preview();
   const requestId = id();
   formSubmit($("form", m), async (d) => {
-    const result = await save({
-      ...d,
-      amount: Number(d.amount) / (d.unit === "2" ? weight : 1),
-      requestId,
-    });
+    delete d.grams;
+    const result = await save({ ...d, amount: share(), requestId });
     closeModal();
     toast(
       result?.warnings?.length
@@ -89,25 +82,132 @@ export function portionForm(
     return result;
   });
 }
-function balance(d, goal) {
-  const energy = d.totals.kcal,
-    target = d.targets.kcal;
-  return `<section class="card stack"><div class="between"><h2>Дневной баланс</h2>${link("/profile", "Мои цели", "ghost small")}</div>
+const balanceMetrics = [
+  {
+    key: "kcal",
+    label: "Калории",
+    unit: "ккал",
+    color: "var(--green)",
+  },
+  {
+    key: "protein",
+    label: "Белки",
+    unit: "г",
+    color: "var(--green)",
+    hint: "Помогают строить и восстанавливать мышцы и ткани."
+  },
+  {
+    key: "fat",
+    label: "Жиры",
+    unit: "г",
+    color: "var(--copper)",
+    hint: "Дают энергию и помогают усваивать витамины."
+  },
+  {
+    key: "carbs",
+    label: "Углеводы",
+    unit: "г",
+    color: "var(--teal)",
+    hint: "Основной источник энергии для организма."
+  },
+];
+
+const nutrientDetails = {
+  protein: {
+    title: "Белки",
+    text: "Нужны для роста и восстановления мышц и тканей, а также для работы иммунной системы. Источники: мясо, рыба, яйца, творог и бобовые."
+  },
+  fat: {
+    title: "Жиры",
+    text: "Дают энергию, участвуют в работе гормональной системы и помогают усваивать витамины A, D, E и K. Источники: орехи, авокадо, масла и рыба."
+  },
+  carbs: {
+    title: "Углеводы",
+    text: "Основной источник энергии для мозга и мышц. Источники: крупы, фрукты, овощи, хлеб и картофель."
+  }
+};
+
+function balance(d, profile) {
+  const consumed = d.totals.kcal,
+    target = d.targets.kcal,
+    left = target ? target - consumed : null;
+  const plan = target
+    ? `<div class="plan-fact" role="group" aria-label="План и факт за день"><p><small>План</small><b>${fmt(target, 0)} ккал</b></p><p><small>Съедено</small><b>${fmt(consumed, 0)} ккал</b></p><p><small>${left >= 0 ? "Осталось" : "Сверх плана"}</small><b class="${left >= 0 ? "" : "over"}">${fmt(Math.abs(left), 0)} ккал</b></p></div>`
+    : "";
+  const source =
+    d.targetsSource === "estimate"
+      ? '<p class="hint">Норма рассчитана по вашей анкете с учётом цели. Свою цель можно задать в профиле.</p>'
+      : "";
+  const goal = profile.answers.goal;
+  const fallback = !d.targets.kcal && !profile.estimate?.kcal;
+  const reference = {kcal: profile.estimate?.kcal || 2000, ...profile.calculatedMacroTargets};
+  const analysis = balanceMetrics.map(metric => {
+    const value = Number(d.totals[metric.key] || 0);
+    const target = Number(d.targets?.[metric.key] || reference[metric.key] || 0);
+    if (target <= 0) {
+      return { ...metric, value, target: 0, percent: null, message: "Дневной ориентир не установлен." };
+    }
+    const percent = Math.round(value / target * 100);
+    const difference = Number((target - value).toFixed(1));
+    let message = "Дневной ориентир достигнут.";
+    if (difference < 0) message = `Превышение на ${fmt(-difference)} ${metric.unit}.`;
+    if (difference > 0) message = `Осталось ${fmt(difference)} ${metric.unit}.`;
+    return { ...metric, value, target, percent, message, exceeded: difference < 0 };
+  });
+
+  const energy = analysis[0];
+  const exceeded = analysis.filter(n => n.exceeded);
+  let summary = "На данный момент превышений дневных ориентиров нет.";
+  if (!d.logs.length) {
+    summary = "Добавьте продукты в дневник, чтобы получить анализ.";
+  } else if (exceeded.length) {
+    summary = "Есть превышение дневного ориентира: " +
+      exceeded.map(n => n.label.toLowerCase()).join(", ") + ".";
+  } else if (analysis.every(n => !n.target)) {
+    summary = "Дневные ориентиры КБЖУ можно задать в профиле.";
+  }
+
+  return `<section class="card stack">
+    <div class="between"><h2>Дневной баланс</h2>${link("/profile", "Мои цели", "ghost small")}</div>
     ${goalLabels[goal] ? `<p class="tag">Цель питания — ${e(goalLabels[goal])}</p>` : ""}
-    <div class="balance-body"><div class="ring" style="--progress:${target ? Math.min(100, (energy / target) * 100) : 0}%"><div><b>${fmt(energy, 0)}</b><small>${target ? "из " + fmt(target) + " ккал" : "ккал записано"}</small></div></div><div class="bars">${keys
-    .slice(1)
-    .map(
-      (k, i) =>
-        `<p><span>${labels[i + 1]}</span><b>${fmt(d.totals[k])} / ${fmt(d.targets[k])} г</b></p><progress aria-label="${labels[i + 1]}" aria-valuetext="${fmt(d.totals[k])} из ${fmt(d.targets[k])} г" style="--bar:${["var(--green)", "var(--copper)", "var(--teal)"][i]}" value="${Math.min(d.totals[k], d.targets[k] || 1)}" max="${d.targets[k] || 1}"></progress>`,
-    )
-    .join(
-      "",
-    )}</div></div><p class="hint">${!d.logs.length ? "За этот день пока нет записей." : target ? (energy > target ? "Выше ориентира по записям на " : "До ориентира по записям ") + fmt(Math.abs(target - energy), 0) + " ккал." : "Дневные ориентиры КБЖУ можно задать в профиле."}</p></section>`;
+    ${fallback ? '<small>Ориентиры КБЖУ указаны справочно. Свои цели можно задать в профиле.</small>' : ""}<div class="balance-body">
+      <div class="ring" style="--progress:${energy.target ? Math.min(100, energy.value / energy.target * 100) : 0}%">
+        <div><b>${fmt(energy.value, 0)}</b>
+          <small>${energy.target ? "из " + fmt(energy.target) + " ккал" : "ккал записано"}</small>
+        </div>
+      </div>
+      <div class="bars">${analysis.map(n => `
+        <div class="nutrient-progress">
+          <p>
+            ${n.hint ? `<button type="button" class="metric-hint" data-nutrient="${n.key}" title="${e(n.hint)}" aria-label="Подробнее: ${e(n.label)}">${e(n.label)} ⓘ</button>` : `<span>${e(n.label)}</span>`}
+            <b>${fmt(n.value)} / ${n.target ? fmt(n.target) : "—"} ${n.unit}</b>
+          </p>
+          <progress aria-label="${e(n.label)}" aria-valuetext="${n.target ? n.percent + '% от дневной нормы' : 'Цель не установлена'}"
+            value="${Math.min(n.value, n.target)}" max="${n.target || 1}" style="--bar:${n.color}"></progress>
+          <small>${n.target ? n.percent + "% от дневной нормы" : "Цель не установлена"}</small>
+        </div>`).join("")}
+      </div>
+    </div>
+    ${plan}${source}<section class="nutrition-analysis">
+      <h3>Интерпретация дневного баланса</h3>
+      <p class="hint">${e(summary)}</p>
+      ${analysis.map(n => `<p><b>${e(n.label)}:</b> ${n.percent === null ? "" : "Выполнено " + n.percent + "%. "}${e(n.message)}</p>`).join("")}
+    </section>
+  </section>`;
 }
 function chart(week) {
-  const values = week.filter((w) => w.value != null),
-    max = Math.max(1, ...values.map((w) => w.value));
-  return `<section class="card"><h2>За семь дней</h2><div class="chart" aria-label="Записанная энергия по дням">${week.map((w) => `<div title="${ds(w.day)} · ${fmt(w.value)} ккал"><span>${fmt(w.value, 0)}</span><i style="height:${w.value == null ? 2 : Math.max(4, (80 * w.value) / max)}px"></i><small>${ds(w.day, { weekday: "short" })}</small></div>`).join("")}</div><p class="hint">${values.length ? "Среднее по дням с записями: " + fmt(values.reduce((sum, w) => sum + w.value, 0) / values.length, 0) + " ккал." : "Среднее появится после первой записи."}</p></section>`;
+  return `<section class="card"><h2>За семь дней</h2><label>Показатель<select id="week-nutrient"><option value="kcal">Энергия</option>${Object.entries(definitions).map(([key,[name]]) => `<option value="${key}">${name}</option>`).join("")}</select></label><div id="week-plot"></div></section>`;
+}
+function drawWeek(week, key) {
+  const unit = key === "kcal" ? "ккал" : definitions[key][1];
+  const values = week.map(w => key === "kcal" ? w.value : w.micros.values[key]);
+  const present = values.filter(v => v != null);
+  const max = Math.max(1, ...present);
+  $("#week-plot").innerHTML = `<div class="chart" aria-label="Учтено по дням">${week.map((w,i) => {
+    const value = values[i];
+    const coverage = key === "kcal" ? "" : ` · с данными ${w.micros.known[key] || 0} из ${w.micros.count}`;
+    return `<div title="${ds(w.day)} · ${fmt(value)} ${unit}${coverage}"><span>${fmt(value,1)}</span><i style="height:${value == null ? 2 : Math.max(4,80 * value/max)}px"></i><small>${ds(w.day,{weekday:"short"})}</small></div>`;
+  }).join("")}</div><p class="hint">${present.length ? "Среднее по дням с данными: " + fmt(present.reduce((a,b) => a+b,0)/present.length,2) + " " + unit : "Нет данных за этот период."}</p>`;
 }
 function dayNav(day) {
   const active = page === "diary" ? "/diary" : "/dashboard",
@@ -125,6 +225,7 @@ const methodLabel = {
   manual: "Ручной ввод",
   recipe: "Сохранённое блюдо",
   photo: "Фотоанализ",
+  product: "Продукт",
 };
 function mealList(d) {
   return `<section class="card"><div class="between"><h2>Приёмы пищи</h2><button type="button" class="textbtn" id="meal-count">Количество приёмов</button></div>${Object.entries(
@@ -135,9 +236,15 @@ function mealList(d) {
         totals = Object.fromEntries(
           keys.map((n) => [n, logs.reduce((s, r) => s + r.totals[n], 0)]),
         );
-      return `<section class="meal"><div class="between"><div><div class="meal-heading"><h3>${e(meal)}</h3><button type="button" class="iconbtn" data-rename-meal="${e(k)}" aria-label="Переименовать: ${e(meal)}" title="Переименовать">${icon("edit")}</button></div>${logs.length ? `<small class="muted">${nutrients(totals)}</small>` : ""}</div><div class="actions">${Object.hasOwn(meals, k) ? `<button type="button" class="btn outline small" data-recipes-for="${e(k)}">Из моих блюд</button>${link("/calculator?" + new URLSearchParams({ date: d.day, meal: k }), "Ингредиенты", "soft small", "plus")}` : ""}</div></div>${logs.length ? logs.map((l) => `<div class="list-item"><div class="line"><div><strong>${e(l.name)}</strong><small>${l.weight ? fmt(l.weight * l.amount) + " г" : fmt(l.amount) + " порц."} · ${e(methodLabel[l.method])} · ${e(l.time)}</small><small>${nutrients(l.totals)}</small></div><button class="iconbtn" data-edit="${l.id}" aria-label="Изменить ${e(l.name)}">${icon("edit")}</button></div><div class="actions"><button data-copy="${l.id}" class="textbtn">Копировать</button><button data-delete="${l.id}" class="textbtn">Удалить</button></div></div>`).join("") : '<p class="hint">Записей пока нет</p>'}</section>`;
+      return `<section class="meal"><div class="between"><div><div class="meal-heading"><h3>${e(meal)}</h3><button type="button" class="iconbtn" data-rename-meal="${e(k)}" aria-label="Переименовать: ${e(meal)}" title="Переименовать">${icon("edit")}</button></div>${logs.length ? `<small class="muted">${nutrients(totals)}</small>${breakdown(combine(logs.map(l => l.totals.micros)), "Нутриенты приёма пищи")}` : ""}</div><div class="actions">${Object.hasOwn(meals, k) ? `<button type="button" class="btn primary small" data-quick-for="${e(k)}">${icon("plus")}Добавить продукт</button><button type="button" class="btn outline small" data-recipes-for="${e(k)}">Из моих блюд</button>${link("/calculator?" + new URLSearchParams({ date: d.day, meal: k }), "Ингредиенты", "soft small", "plus")}` : ""}</div></div>${logs.length ? logs.map((l) => `<div class="list-item"><div class="line"><div><strong>${e(l.name)}</strong><small>${l.weight ? fmt(l.weight * l.amount) + " г" : fmt(l.amount) + " порц."} · ${e(methodLabel[l.method])} · ${e(l.time)}</small><small>${nutrients(l.totals)}</small>${breakdown(l.totals.micros,"Нутриенты записи")}</div><button class="iconbtn" data-edit="${l.id}" aria-label="Изменить ${e(l.name)}">${icon("edit")}</button></div><div class="actions"><button data-copy="${l.id}" class="textbtn">Копировать</button><button data-delete="${l.id}" class="textbtn">Удалить</button></div></div>`).join("") : '<p class="hint">Записей пока нет</p>'}</section>`;
     })
     .join("")}</section>`;
+}
+// Приём пищи по времени суток: утром завтрак, днём обед, вечером ужин.
+function guessMeal(available) {
+  const h = new Date().getHours();
+  const want = h < 11 ? "breakfast" : h < 16 ? "lunch" : h < 21 ? "dinner" : "snack";
+  return Object.hasOwn(available, want) ? want : Object.keys(available)[0];
 }
 export async function journal() {
   const day = params.get("date") || today,
@@ -148,7 +255,7 @@ export async function journal() {
   const dash = page === "dashboard";
   root.innerHTML = `${head(dash ? "Здравствуйте, " + (p.answers.name || "друг") + "!" : "Дневник питания", dash ? "Питайтесь с заботой о себе." : "Ваши блюда и порции по дням.", ds(day, { weekday: "long", day: "numeric", month: "long" }))}<div class="stack-lg">${dayNav(day)}${
     dash
-      ? `<div class="split">${balance(d, p.answers.goal)}${chart(d.week)}</div><div class="actions-grid">${[
+      ? `<div class="split">${balance(d, p)}${chart(d.week)}</div><div class="actions-grid"><button type="button" class="action-tile" data-quick-for="">${icon("search")}<b>Добавить продукт</b><small>Найти продукт и ввести граммы</small></button>${[
           [
             "menu",
             "bowl",
@@ -158,8 +265,8 @@ export async function journal() {
           [
             "calculator",
             "calculator",
-            "Добавить еду вручную",
-            "Ингредиенты и порции",
+            "Рецепт по ингредиентам",
+            "Своё блюдо из нескольких продуктов",
           ],
           [
             "photo-analysis",
@@ -171,7 +278,7 @@ export async function journal() {
             "assistant",
             "chat",
             "Спросить нутрициолога",
-            "Личный чат о питании",
+            "Питание и записи дневника",
           ],
         ]
           .map(
@@ -179,8 +286,21 @@ export async function journal() {
               `<a class="action-tile" href="${e(path === "assistant" ? "/assistant" : entryPath("/" + path))}">${icon(i)}<b>${t}</b><small>${sub}</small></a>`,
           )
           .join("")}</div>`
-      : balance(d, p.answers.goal)
-  }<div class="split">${mealList(d)}<section class="card shelf stack"><div class="line">${face}<h2>Nutrio</h2></div><p>Хотите разобраться в своих показателях КБЖУ?</p>${link("/assistant", "Открыть чат", "outline", "chat")}</section></div></div>`;
+      : balance(d, p)
+  }${dailyPanel(d)}<div class="split">${mealList(d)}<section class="card shelf stack"><div class="line">${face}<h2>Nutrio</h2></div><p>Хотите разобраться в своих показателях КБЖУ?</p>${link("/assistant?explain=1&date=" + encodeURIComponent(day), "Объяснить мой день", "outline", "chat")}</section></div></div>`;
+  $$("[data-nutrient]", root).forEach(button => {
+    button.onclick = () => {
+      const item = nutrientDetails[button.dataset.nutrient];
+      if (!item) return;
+
+      modal(item.title, `<p>${e(item.text)}</p>`);
+    };
+  });
+  if (dash) {
+    drawWeek(d.week,"kcal");
+    $("#week-nutrient").onchange = ev => drawWeek(d.week,ev.target.value);
+  }
+  if (location.hash === "#nutrients") $("#nutrients").scrollIntoView();
   $$("[data-recipes-for]", root).forEach(button => {
     button.onclick = async () => {
       const meal = button.dataset.recipesFor;
@@ -200,7 +320,9 @@ export async function journal() {
             track("food_log_started");
             portionForm({
               name: recipe.name, day, meal,
-              weight: recipe.cookedWeight ? recipe.cookedWeight / recipe.portions : null,
+              weight: recipe.dishWeight ? recipe.dishWeight / recipe.portions : null,
+              reference: Object.fromEntries(keys.map(k => [k, recipe.totals[k] / recipe.portions])),
+              unitLabel: recipe.portions > 1 ? "Одна порция по рецепту" : "Всё блюдо",
             }, async form => {
               const result = await api("/api/diary", { ...form, recipeId: recipe.id, recipeRevision: recipe.revision });
               await journal();
@@ -211,6 +333,22 @@ export async function journal() {
       } catch (ex) { list.textContent = ex.message; }
     };
   });
+  const openQuick = (meal) =>
+    quickAdd({
+      day,
+      meal: meal || guessMeal(d.meals),
+      mealLabel: d.meals[meal],
+      allergens: p.answers.allergens || [],
+      onSaved: () => journal(),
+    });
+  $$("[data-quick-for]", root).forEach((button) => {
+    button.onclick = () => openQuick(button.dataset.quickFor);
+  });
+  if (params.get("quick")) {
+    params.delete("quick");
+    history.replaceState(null, "", location.pathname + (params.toString() ? "?" + params : ""));
+    openQuick(params.get("meal"));
+  }
   $$("[data-rename-meal]", root).forEach(button => {
     button.onclick = () => {
       const key = button.dataset.renameMeal;

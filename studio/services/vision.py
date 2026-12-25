@@ -186,12 +186,12 @@ def recognize_image(image: bytes, *, system_prompt=SYSTEM_PROMPT, user_prompt=US
     try:
         reply = json.loads(raw)
     except (ValueError, UnicodeError):
-        logger.warning("Vision provider returned invalid JSON: %r", raw[:500])
+        logger.warning("Vision provider returned invalid JSON (%s bytes)", len(raw))
         raise Problem("Сервис распознавания вернул некорректный JSON.", 502)
     try:
         return parse_answer(reply)
     except Problem:
-        logger.warning("Vision provider returned unexpected format: %r", raw[:800])
+        logger.warning("Vision provider returned unexpected format (%s bytes)", len(raw))
         raise
 
 
@@ -208,6 +208,8 @@ def complete_json(system_prompt: str, user_prompt: str) -> dict:
             {"role": "user", "content": user_prompt},
         ],
     }
+    if model == "nvidia/nemotron-3.5-super-vl:free":
+        payload["reasoning"] = {"enabled": False}
     request = Request(
         url,
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -252,7 +254,7 @@ def complete_json(system_prompt: str, user_prompt: str) -> dict:
     try:
         reply = json.loads(raw)
     except (ValueError, UnicodeError):
-        logger.warning("Menu provider returned invalid JSON: %r", raw[:500])
+        logger.warning("Menu provider returned invalid JSON (%s bytes)", len(raw))
         raise Problem("ИИ-сервис вернул некорректный ответ.", 502)
     # Some gateways report a provider error inside a successful HTTP response.
     error = reply.get("error") if isinstance(reply, dict) else None
@@ -262,6 +264,6 @@ def complete_json(system_prompt: str, user_prompt: str) -> dict:
         raise Problem("Превышен лимит запросов к ИИ. Попробуйте позже.", 429)
     try:
         return parse_answer(reply)
-    except Problem:
-        logger.warning("Menu provider returned unexpected format: %r", raw[:800])
-        raise
+    except Problem as exc:
+        logger.warning("Menu provider returned unexpected format (%s bytes)", len(raw))
+        raise Problem("ИИ вернул неполное меню. Попробуйте сформировать его ещё раз.", 502) from exc

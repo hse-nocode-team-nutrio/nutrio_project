@@ -14,7 +14,7 @@ from studio.accounts import DEFAULT_PREFS, throttle
 from studio.kitchen import valid_id
 from studio.menu_jobs import MenuQueueFull, enqueue_menu, fail_if_stale
 from studio.models import Conversation, Log, MenuGeneration, Message, Notice
-from studio.services import agent, photo
+from studio.services import agent, micros, photo
 from studio.services.menu_balance import day_totals
 from studio.services.menu_generation import (
     generation_payload,
@@ -22,7 +22,7 @@ from studio.services.menu_generation import (
     save_menu_recipes,
     validate_input,
 )
-from studio.services.common import Problem, body, choice, endpoint, event, number, profile, title
+from studio.services.common import Problem, body, choice, endpoint, event, iso_day, number, profile, title
 
 logger = logging.getLogger(__name__)
 
@@ -58,13 +58,29 @@ def label(req):
         "Прочитай этикетку продукта. Верни JSON с полями name, kcal, protein, fat, carbs. "
         "Бери только явно напечатанные значения на 100 г: ккал и граммы БЖУ. "
         "Не используй показатели на порцию или 100 мл. Не угадывай: для отсутствующих "
-        "или неразборчивых полей верни null."
+        "или неразборчивых полей верни null. В дополнительном объекте micros указывай "
+        "только явно приведённые на 100 г показатели, совпадающие по единице и форме, "
+        "для RAE, DFE и NE эквивалент должен быть указан явно. Не вычисляй их из процентов. "
+        + json.dumps({k: (v[0], v[1]) for k, v in micros.DEFINITIONS.items()}, ensure_ascii=False)
     ), user_prompt="Прочитай название и таблицу пищевой ценности.")
     values = {}
     for key in ("kcal", "protein", "fat", "carbs"):
         v = result.get(key)
         if type(v) in (float, int) and 0 <= v <= (1000 if key == "kcal" else 100):
             values[key] = round(v, 2)
+    raw = result.get("micros")
+    if isinstance(raw, dict):
+        parsed = {}
+        for key in micros.DEFINITIONS:
+            value = raw.get(key)
+            if type(value) not in (int, float):
+                continue
+            try:
+                parsed.update(micros.clean({key: value}))
+            except Problem:
+                continue
+        if parsed:
+            values["micros"] = parsed
     if not values:
         raise Problem("Значения на 100 г не читаются. Введите их вручную.", 422)
     if isinstance(result.get("name"), str):
@@ -100,7 +116,8 @@ def chat(req):
         if conv
         else []
     )
-    text, sources = agent.answer(req.user, question, history)
+    day = iso_day(d["date"]) if d.get("date") else timezone.localdate()
+    text, sources = agent.answer(req.user, question, history, day=day)
     with transaction.atomic():
         conv = conv or convs.create(user=req.user, title=question[:75])
         Message.objects.create(conversation=conv, role="user", body=question)

@@ -15,6 +15,7 @@ class Profile(models.Model):
     avatar = models.BinaryField(default=bytes, blank=True)
     answers = models.JSONField(default=dict)
     targets = models.JSONField(default=dict)
+    micro_targets = models.JSONField(default=dict)
     preferences = models.JSONField(default=dict)
     consent_at = models.DateTimeField(null=True)
     is_test = models.BooleanField(default=False)
@@ -22,6 +23,7 @@ class Profile(models.Model):
 
 class FoodDetail(models.Model):
     food = models.OneToOneField(Food, on_delete=models.CASCADE, related_name="detail")
+    micros = models.JSONField(default=dict)
     category = models.CharField(max_length=80, default="Другие продукты", db_index=True)
     aliases = models.CharField(max_length=300, blank=True)
     state = models.CharField(max_length=80, blank=True)

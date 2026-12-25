@@ -1,5 +1,6 @@
 import { allergyTiles, readAllergies, tasteProfile, tasteSummary, goalDetails } from "./tastes.js";
 import { bindPickers, pickerMarkup } from "./preferences.js";
+import { profileCard, editTargets } from "./micros.js";
 import {
   $,
   $$,
@@ -28,6 +29,7 @@ import {
   modal,
   closeModal,
   face,
+  fmt,
 } from "./ui.js";
 
 export function auth() {
@@ -98,6 +100,14 @@ function basics(a) {
 function physical(a) {
   return `<div class="form-grid">${field("height", "Рост, см", a.height, "number", 'required min="100" max="250" step="0.1"')}${field("weight", "Вес, кг", a.weight, "number", 'required min="30" max="350" step="0.1"')}</div>`;
 }
+// Пояснение, как посчитан план: расход и поправка на цель.
+function planNote(a, plan) {
+  const base = `Расход в покое ${fmt(plan.bmr, 0)} ккал, с активностью ${fmt(plan.tdee, 0)} ккал в день.`;
+  if (a.goal === "lose")
+    return `${base} Для снижения веса план на 15% меньше (но не ниже расхода в покое и не ниже 1200 ккал). Это общий ориентир, а не назначение специалиста.`;
+  if (a.goal === "gain") return `${base} Для набора веса план на 10% больше. Это общий ориентир, а не назначение специалиста.`;
+  return `${base} Для здорового питания план равен расходу.`;
+}
 export async function onboarding() {
   let p = await api("/api/profile"),
     step = p.step;
@@ -166,10 +176,10 @@ export async function onboarding() {
             <p><b>Аллергены</b> — ${e(a.allergens?.join(", ") || "не указаны")}</p>
             <p><b>Тип питания</b> — ${e(a.diet)}</p>
           </div>
-          ${p.estimate.kcal ? `<h3>Оценка для поддержания веса</h3>${metrics(p.estimate)}<p class="hint">Расход в покое — ${p.estimate.bmr} ккал.</p>` : '<p class="warn">Для указанных параметров нет общей оценки.</p>'}
-          ${a.goal !== "healthy" || !p.estimate.kcal ? '<p class="hint">Цель питания сохранится. Дневные ориентиры КБЖУ можно задать сейчас или позже в профиле.</p>' : ""}
-          ${a.goal !== "healthy" && p.estimate.kcal ? check("useMaintenance", "Временно использовать оценку для поддержания веса") : ""}
-          ${check("manual", "Задать индивидуальные ориентиры")}<div id="own-targets" hidden>${goalsFields(p.estimate)}</div>`;
+          ${p.plan.kcal ? `<h3>План на день</h3>${metrics(p.plan)}<p class="hint">${e(planNote(a, p.plan))}</p>` : '<p class="warn">Для указанных параметров нет общей оценки.</p>'}
+          ${!p.plan.kcal ? '<p class="hint">Цель питания сохранится. Дневные ориентиры КБЖУ можно задать сейчас или позже в профиле.</p>' : ""}
+          ${a.goal !== "healthy" && p.plan.kcal ? check("useMaintenance", "Использовать этот план", true) : ""}
+          ${check("manual", "Задать индивидуальные ориентиры")}<div id="own-targets" hidden>${goalsFields(p.plan)}</div>`;
     }
     root.innerHTML = `<section class="card stack"><div class="between"><span class="tag">Персональная анкета</span><small>Шаг ${step} из 8</small></div><progress aria-label="Заполнение анкеты" aria-valuetext="Шаг ${step} из 8" value="${step}" max="8"></progress>${head(stepTitles[step - 1], hints[step - 1])}<form class="stack">${content}${errors}<div class="between">${step > 1 ? btn("back", "Назад", "outline") : btn("leave", "Выйти", "ghost")}${submit(step === 8 ? "Перейти к дневнику питания" : "Продолжить")}</div></form></section>`;
     const values = preference && bindPickers({ ...a, ...drafts });
@@ -287,11 +297,13 @@ export async function personal() {
     "Дневные ориентиры КБЖУ",
     [
       ["keep", "Оставить без изменений"],
-      ["estimate", "Пересчитать ориентиры поддержания"],
+      ["estimate", "Пересчитать план по анкете и цели"],
       ["manual", "Задать КБЖУ вручную"],
     ],
     "keep",
-  )}<div id="own-targets" hidden>${goalsFields(p.targets)}</div>${errors}${submit("Сохранить профиль")}</form><div class="stack"><section class="card stack"><h2>Моя цель</h2><p class="tag">${e(goalLabels[a.goal] || "Не указана")}</p>${goalDetails(a)}<h3>Дневные ориентиры</h3>${p.targets.kcal ? metrics(p.targets) : '<p class="hint">КБЖУ пока не заданы. Выберите способ расчёта в анкете и сохраните профиль.</p>'}${link("/foods?tab=recipes", "Мои блюда")} ${link("/settings", "Открыть настройки")}</section><section class="card stack">${tasteSummary(a)}${link("/profile?tab=tastes","Изменить предпочтения","outline")}</section></div></div>`;
+  )}<div id="own-targets" hidden>${goalsFields(p.targets)}</div>${errors}${submit("Сохранить профиль")}</form><div class="stack"><section class="card stack"><h2>Моя цель</h2><p class="tag">${e(goalLabels[a.goal] || "Не указана")}</p>${goalDetails(a)}<h3 id="my-plan">Мой план на день</h3>${p.targets?.kcal ? metrics(p.targets) : '<p class="hint">КБЖУ пока не заданы, поэтому дневник показывает только оценку по анкете.</p>'}${p.plan.kcal ? `<p class="hint">По анкете сейчас (цель: ${e(goalLabels[a.goal] || "")}) выходит ${fmt(p.plan.kcal, 0)} ккал. ${e(planNote(a, p.plan))}</p>` : '<p class="hint">Для указанных параметров нет общей оценки, план можно задать вручную.</p>'}${p.plan.kcal ? btn("recalc-plan", "Пересчитать план", "primary small") : ""}<small class="muted">Поменяли цель, вес или активность? Измените анкету слева, нажмите «Пересчитать план», и план обновится.</small>${link("/foods?tab=recipes", "Мои блюда")} ${link("/settings", "Открыть настройки")}</section><section class="card stack">${tasteSummary(a)}${link("/profile?tab=tastes","Изменить предпочтения","outline")}</section>${profileCard(p.microTargets)}</div></div>`;
+  $("#edit-micro-targets").onclick = () => editTargets(p.microTargets, personal);
+  if (location.hash === "#micro-targets") $("#micro-targets").scrollIntoView();
   $("#choose-avatar").onclick = () => $("#avatar-file").click();
   $("#avatar-file").onchange = async ev => {
     const file = ev.target.files[0];
@@ -314,8 +326,32 @@ export async function personal() {
     } catch (ex) { toast(ex.message); }
     finally { button.disabled = false; ev.target.value = ""; }
   };
-  $("[name=targetMode]").onchange = (ev) =>
+  const mode = $("[name=targetMode]");
+  mode.onchange = (ev) =>
     ($("#own-targets").hidden = ev.target.value !== "manual");
+  // Если поменяли то, от чего зависит план, сразу предлагаем пересчитать его при сохранении.
+  ["goal", "weight", "height", "age", "sex", "activity"].forEach((n) => {
+    $$("[name=" + n + "]", root).forEach((el) =>
+      el.addEventListener("change", () => {
+        if (mode.value === "keep") {
+          mode.value = "estimate";
+          toast("План пересчитается по новым данным, когда вы сохраните профиль");
+        }
+      }),
+    );
+  });
+  const recalc = $("#recalc-plan");
+  if (recalc)
+    recalc.onclick = () =>
+      confirmAction(
+        "Пересчитать план?",
+        "План на день посчитается заново по анкете слева, с учётом цели. Если вы меняли анкету, изменения тоже сохранятся. Прежние цели заменятся.",
+        async () => {
+          mode.value = "estimate";
+          $("#own-targets").hidden = true;
+          $("form", root).requestSubmit();
+        },
+      );
   formSubmit($("form", root), async (d) => {
     await api("/api/profile", {
       ...d,
@@ -324,6 +360,6 @@ export async function personal() {
       targets: goalValues(d),
     });
     await personal();
-    toast("Профиль сохранён");
+    toast(d.targetMode === "estimate" ? "План пересчитан" : "Профиль сохранён");
   });
 }

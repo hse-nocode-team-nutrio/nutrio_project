@@ -1,4 +1,5 @@
 import { openRecipe } from "./recipe-guide.js";
+import { breakdown, collectMicros, definitions, fromRows, microFields } from "./micros.js";
 import { favoriteButton, favoritesPicker } from "./favorites.js";
 import {
   $,
@@ -33,10 +34,11 @@ import {
   opts,
   track,
 } from "./ui.js";
+import { sourceName, gramsPrompt } from "./quickadd.js";
 import { portionForm } from "./journal.js";
 
 function catalogMarkup() {
-  return `<div class="stack"><div class="between"><h2>Ингредиенты</h2>${btn("custom", "По этикетке", "soft small", "plus")}</div><div id="pinned" class="stack" hidden></div>${field("query", "Найти продукт", "", "search", 'placeholder="Например, гречка" autocomplete="off"')}<div class="form-grid">${select("category", "Категория", [["", "Все категории"]], "")}${select(
+  return `<div class="stack"><div class="between"><h2>Ингредиенты</h2>${btn("custom", "Свой продукт", "soft small", "plus")}</div><div id="pinned" class="stack" hidden></div>${field("query", "Найти продукт", "", "search", 'placeholder="Например, гречка" autocomplete="off"')}<div class="form-grid">${select("category", "Категория", [["", "Все категории"]], "")}${select(
     "filter",
     "Подборка",
     [
@@ -47,7 +49,7 @@ function catalogMarkup() {
     "",
   )}</div><div class="catalog-list" id="catalog-results" aria-live="polite"></div><div class="between">${btn("prev-foods", "Назад", "outline small")}<small id="page-count"></small>${btn("next-foods", "Далее", "outline small")}</div></div>`;
 }
-async function activateCatalog(onPick, pinsReady = () => {}) {
+async function activateCatalog(onPick, pinsReady = () => {}, onCustom = null) {
   let pageNo = 1,
     seq = 0;
   const cat = $("[name=category]"),
@@ -71,7 +73,7 @@ async function activateCatalog(onPick, pinsReady = () => {}) {
       r.foods
         .map(
           (f, i) =>
-            `<div class="line list-item"><div><strong>${e(f.name)}</strong><small>${e(f.category)} · ${fmt(f.per100.kcal)} ккал / 100&nbsp;г</small><small>${f.private ? "Мой ингредиент" : `<a class="textbtn" href="${e(f.source)}" target="_blank" rel="noopener">USDA SR Legacy</a>`}</small></div>${favoriteButton(f.id, f.name, f.favorite)}<button type="button" class="iconbtn" data-add="${i}" aria-label="Добавить ${e(f.name)}">${icon("plus")}</button></div>`,
+            `<div class="line list-item"><div><strong>${e(f.name)}</strong><small>${e(f.category)} · ${fmt(f.per100.kcal)} ккал / 100&nbsp;г</small><small>${f.private ? "Мой ингредиент" : `<a class="textbtn" href="${e(f.source)}" target="_blank" rel="noopener">${e(sourceName(f.source))}</a>`}${f.biotinSource ? ` · <a class="textbtn" href="${e(f.biotinSource)}" target="_blank" rel="noopener">B7: таблица MEXT</a>` : ""}</small>${breakdown(fromRows([{...f, grams:100}]), "Состав на 100 г")}</div>${favoriteButton(f.id, f.name, f.favorite)}<button type="button" class="iconbtn" data-add="${i}" aria-label="Добавить ${e(f.name)}">${icon("plus")}</button></div>`,
         )
         .join("") ||
       '<p class="empty">Продукт не найден. Можно добавить данные с упаковки.</p>';
@@ -100,13 +102,13 @@ async function activateCatalog(onPick, pinsReady = () => {}) {
   };
   $("#custom").onclick = () => {
     const m = modal(
-      "Продукт с этикетки",
-      `<form class="stack"><label>Прочитать фото этикетки<input type="file" name="labelPhoto" accept="image/jpeg,image/png,image/webp"></label><small role="status" id="label-status">Загрузите фото или введите значения на 100 г вручную.</small>${field("name", "Название", "", "text", 'required maxlength="120"')}${select(
+      "Свой продукт",
+      `<form class="stack"><label>Прочитать фото этикетки<input type="file" name="labelPhoto" accept="image/jpeg,image/png,image/webp"></label><small role="status" id="label-status">Введите КБЖУ на 100 г с упаковки или загрузите фото этикетки.</small>${field("name", "Название", "", "text", 'required maxlength="120"')}${select(
         "category",
         "Категория",
         [...cat.options].slice(1).map((o) => [o.value, o.text]),
         "Другие продукты",
-      )}<div class="form-grid">${keys.map((k, i) => field(k, labels[i] + (i ? ", г" : ", ккал"), "", "number", `required min="0" max="${i ? 100 : 1000}" step="0.01"`)).join("")}</div>${errors}${submit("Сохранить продукт")}</form>`,
+      )}<div class="form-grid">${keys.map((k, i) => field(k, labels[i] + (i ? ", г" : ", ккал"), "", "number", `required min="0" max="${i ? 100 : 1000}" step="0.01"`)).join("")}</div><details class="micro-details"><summary>Клетчатка и витамины на 100 г</summary><div class="form-grid">${microFields()}</div></details>${errors}${submit("Сохранить продукт")}</form>`,
     );
     const labelForm = $("form", m);
     const fileInput = $("[name=labelPhoto]", m);
@@ -123,6 +125,7 @@ async function activateCatalog(onPick, pinsReady = () => {}) {
         data.append("image", file);
         const result = await api("/api/photo/label", data);
         for (const k of ["name", ...keys]) labelForm.elements[k].value = result[k] ?? "";
+        for (const key of Object.keys(definitions)) labelForm.elements["nut_" + key].value = result.micros?.[key] ?? "";
         status.textContent = "Сверьте значения с упаковкой и заполните пропуски.";
       } catch (ex) { status.textContent = ex.message + " Доступен ручной ввод."; }
       finally { fields.forEach(el => { el.disabled = false; }); }
@@ -130,12 +133,15 @@ async function activateCatalog(onPick, pinsReady = () => {}) {
     const requestId = id();
     formSubmit($("form", m), async (d) => {
       delete d.labelPhoto;
+      d.micros = collectMicros(d);
+      for (const key of Object.keys(definitions)) delete d["nut_" + key];
       const f = await api("/api/foods", { ...d, requestId });
       closeModal();
       cat.value = filter.value = "";
       query.value = f.name;
       await load();
-      toast("Ингредиент сохранён в каталоге");
+      toast("Продукт сохранён в «Мои продукты»");
+      if (onCustom) onCustom(f);
     });
   };
   await load();
@@ -168,7 +174,7 @@ export async function calculator(initial = null) {
   let savedId = duplicate ? null : recipe.id,
     revision = recipe.revision;
   let savedClean = Boolean(savedId);
-  root.innerHTML = `${head(originPhoto ? "Проверьте результат" : "Калькулятор КБЖУ", originPhoto ? "Пищевая ценность определена приблизительно. Проверьте ингредиенты и размер порции перед сохранением." : "Соберите блюдо из ингредиентов и запишите свою порцию.")}${originPhoto && initial.preview ? `<img class="cover" src="${e(initial.preview)}" alt="Загруженное блюдо">` : ""}<div class="two"><section class="card" id="catalog" tabindex="-1">${catalogMarkup()}</section><section class="card stack" id="composition" tabindex="-1"><div class="between"><h2>Состав блюда</h2><span class="tag" id="row-count"></span></div>${field("dish", "Название блюда", (duplicate ? "Копия · " : "") + (recipe.name || ""), "text", 'placeholder="Например, мой завтрак" maxlength="120"')}<div id="ingredients"></div><div class="form-grid">${field("portions", "Равных порций", recipe.portions || 1, "number", 'min="1" max="200" step="1"')}${field("cooked", "Вес готового блюда, г", recipe.cookedWeight ?? "", "number", 'min="0.01" max="100000" step="any" placeholder="Если взвесили"')}</div><div id="summary" aria-live="polite"></div>${errors}<div class="actions">${btn("save-recipe", "Сохранить блюдо", "primary", "check")}${btn("log-recipe", "Добавить в дневник", "outline", "diary")}</div><a class="textbtn" href="${e(entryPath("/foods?tab=recipes"))}">Открыть мои блюда</a></section></div>`;
+  root.innerHTML = `${head(originPhoto ? "Проверьте результат" : "Калькулятор КБЖУ", originPhoto ? "Пищевая ценность определена приблизительно. Проверьте ингредиенты и размер порции перед сохранением." : "Найдите продукты и впишите граммы, КБЖУ посчитается само. Потом запишите в дневник, сколько граммов съели.")}${originPhoto && initial.preview ? `<img class="cover" src="${e(initial.preview)}" alt="Загруженное блюдо">` : ""}<div class="two"><section class="card" id="catalog" tabindex="-1">${catalogMarkup()}</section><section class="card stack" id="composition" tabindex="-1"><div class="between"><h2>Состав блюда</h2><span class="tag" id="row-count"></span></div>${field("dish", "Название блюда", (duplicate ? "Копия · " : "") + (recipe.name || ""), "text", 'placeholder="Например, мой завтрак" maxlength="120"')}<div id="ingredients"></div>${field("cooked", "Вес готового блюда, г (необязательно)", recipe.cookedWeight ?? "", "number", 'min="0.01" max="100000" step="any" inputmode="decimal"')}<small class="muted" id="cooked-hint"></small><div id="summary" aria-live="polite"></div>${errors}<div class="actions">${btn("save-recipe", "Сохранить блюдо", "primary", "check")}${btn("log-recipe", "Добавить в дневник", "outline", "diary")}</div><a class="textbtn" href="${e(entryPath("/foods?tab=recipes"))}">Открыть мои блюда</a></section></div>`;
   const section = $("#composition"),
     err = $(".error", section);
   function feedback(msg) {
@@ -179,7 +185,8 @@ export async function calculator(initial = null) {
       id: savedId || null,
       revision: revision || null,
       name: $("[name=dish]").value.trim(),
-      portions: Number($("[name=portions]").value),
+      // Порции больше не спрашиваем: сохраняем блюдо целиком, а в дневник пишем граммы.
+      portions: 1,
       cookedWeight: $("[name=cooked]").value || null,
       ingredients: rows,
     };
@@ -189,13 +196,25 @@ export async function calculator(initial = null) {
     requestId = id();
     feedback("");
   }
+  function ingredientGrams() {
+    return rows.reduce((n, r) => n + Number(r.grams || 0), 0);
+  }
+  // Вес блюда: взвешенный после готовки, а если его нет — сумма ингредиентов.
+  function dishWeight() {
+    return Number(values().cookedWeight) || ingredientGrams();
+  }
   function summarize() {
     $("#row-count").textContent = rows.length + " поз.";
-    const data = values(),
-      totals = sum(rows),
-      grams = rows.reduce((n, r) => n + Number(r.grams || 0), 0);
+    const totals = sum(rows),
+      grams = ingredientGrams(),
+      cooked = Number(values().cookedWeight) > 0,
+      weight = dishWeight();
+    $("[name=cooked]").placeholder = grams ? `сейчас считаем ${fmt(grams)} г` : "если взвесили";
+    $("#cooked-hint").textContent = cooked
+      ? "Считаем по весу, который вы указали."
+      : "Если не взвешивали, считаем по сумме ингредиентов. При варке или жарке вес меняется, поэтому для точности можно взвесить готовое блюдо.";
     $("#summary").innerHTML =
-      `<div class="stack"><h3>Итого · ингредиенты ${fmt(grams)} г</h3>${metrics(totals)}<p><b>На порцию</b><br>${data.portions > 0 ? nutrients(scaled(totals, 1 / data.portions)) : "Укажите количество порций"}</p>${data.cookedWeight > 0 ? `<p><b>На 100 г готового блюда</b><br>${nutrients(scaled(totals, 100 / data.cookedWeight))}</p>` : '<p class="hint">Для расчёта на 100 г укажите фактический вес после приготовления.</p>'}</div>`;
+      `<div class="stack"><h3>Всё блюдо · ${fmt(weight)} г</h3>${metrics(totals)}${breakdown(fromRows(rows),"Все нутриенты блюда")}${weight > 0 ? `<p><b>На 100 г готового блюда</b><br>${nutrients(scaled(totals, 100 / weight))}</p>${breakdown(fromRows(rows,100/weight),"Нутриенты на 100 г готового блюда")}` : ""}<p class="hint">При записи в дневник спросим только, сколько граммов вы съели.</p></div>`;
   }
   let favorites;
   function draw() {
@@ -203,12 +222,13 @@ export async function calculator(initial = null) {
       rows
         .map(
           (r, i) =>
-            `<div class="ingredient stack"><div class="line"><div><strong>${e(r.name)}</strong></div>${r.foodId ? favoriteButton(r.foodId, r.name) : `<button type="button" class="iconbtn" data-pin-new="${i}" aria-label="Сохранить в избранное: ${e(r.name)}">${icon("heart")}</button>`}<button data-remove="${i}" class="iconbtn" aria-label="Удалить ингредиент ${e(r.name)}">${icon("close")}</button></div>${field("grams-" + i, "Вес, г", r.grams ?? "", "number", `data-grams="${i}" min="0.01" max="50000" step="any"`)}<small data-line="${i}"></small><div class="actions"><button data-replace="${i}" class="textbtn">Заменить</button>${originPhoto || r.override ? `<button class="textbtn" data-adjust="${i}">Исправить КБЖУ</button>` : ""}</div></div>`,
+            `<div class="ingredient stack"><div class="line"><div><strong>${e(r.name)}</strong></div>${r.foodId ? favoriteButton(r.foodId, r.name) : `<button type="button" class="iconbtn" data-pin-new="${i}" aria-label="Сохранить в избранное: ${e(r.name)}">${icon("heart")}</button>`}<button data-remove="${i}" class="iconbtn" aria-label="Удалить ингредиент ${e(r.name)}">${icon("close")}</button></div>${field("grams-" + i, "Вес, г", r.grams ?? "", "number", `data-grams="${i}" min="0.01" max="50000" step="any"`)}<small data-line="${i}"></small><div data-micro-line="${i}"></div><div class="actions"><button data-replace="${i}" class="textbtn">Заменить</button>${originPhoto || r.override ? `<button class="textbtn" data-adjust="${i}">Исправить КБЖУ</button>` : ""}</div></div>`,
         )
         .join("") ||
       '<p class="empty">Найдите продукт в каталоге и нажмите «Добавить».</p>';
     function line(i) {
       const r = rows[i];
+      $(`[data-micro-line="${i}"]`).innerHTML = breakdown(fromRows([r]), "Нутриенты ингредиента");
       $("[data-line='" + i + "']").textContent =
         keys.every((k) => r.per100?.[k] != null) && r.grams
           ? nutrients(scaled(r.per100, r.grams / 100))
@@ -281,8 +301,8 @@ export async function calculator(initial = null) {
     );
     summarize();
   }
-  function add(f) {
-    const row = { foodId: f.id, name: f.name, grams: 100, per100: f.per100 };
+  function add(f, grams = 100) {
+    const row = { foodId: f.id, name: f.name, grams, per100: f.per100, micros: f.micros };
     if (replaceIndex !== null) {
       row.grams = rows[replaceIndex].grams;
       rows[replaceIndex] = row;
@@ -291,7 +311,15 @@ export async function calculator(initial = null) {
     dirty();
     draw();
     track("ingredient_added");
-    toast("Добавлено: " + f.name);
+    toast("Добавлено: " + f.name + ", " + fmt(row.grams) + " г");
+  }
+  // «+» в каталоге и новый свой продукт сначала спрашивают граммы.
+  function askGrams(f) {
+    const old = replaceIndex !== null ? rows[replaceIndex]?.grams : "";
+    gramsPrompt(f, (food, g) => {
+      if (replaceIndex !== null) rows[replaceIndex].grams = g;
+      add(food, g);
+    }, { start: old ?? "", button: replaceIndex !== null ? "Заменить" : "Добавить в блюдо" });
   }
   function valid() {
     const d = values();
@@ -303,7 +331,7 @@ export async function calculator(initial = null) {
       d.portions > 200 ||
       (d.cookedWeight !== null && Number(d.cookedWeight) <= 0)
     )
-      throw Error("Проверьте число порций и вес готового блюда.");
+      throw Error("Проверьте вес готового блюда: он должен быть больше 0 г.");
     if (
       rows.some(
         (r) => !(r.grams > 0) || keys.some((k) => r.per100?.[k] == null),
@@ -312,7 +340,7 @@ export async function calculator(initial = null) {
       throw Error("Уточните вес и КБЖУ каждого ингредиента.");
     return d;
   }
-  ["dish", "portions", "cooked"].forEach(
+  ["dish", "cooked"].forEach(
     (n) =>
       ($("[name=" + n + "]").oninput = () => {
         dirty();
@@ -345,7 +373,8 @@ export async function calculator(initial = null) {
       portionForm(
         {
           name: d.name,
-          weight: d.cookedWeight ? d.cookedWeight / d.portions : null,
+          weight: dishWeight(),
+          reference: sum(rows),
           day: params.get("date") || today,
           meal: params.get("meal") || "lunch",
         },
@@ -364,13 +393,13 @@ export async function calculator(initial = null) {
     }
   };
   draw();
-  await activateCatalog(add, pins => { favorites = pins; pins.sync(); });
+  await activateCatalog(askGrams, pins => { favorites = pins; pins.sync(); }, askGrams);
   if (!initial && params.get("food")) {
     const f = await api(
       "/api/foods?id=" + encodeURIComponent(params.get("food")),
     );
-    add(f);
     $("[name=dish]").value = f.name;
+    askGrams(f);
   }
 }
 export async function foods() {
@@ -385,7 +414,7 @@ export async function foods() {
   }
   const { recipes } = await api("/api/recipes");
   $("#library").innerHTML =
-    `<div class="between"><h2>Мои блюда</h2>${link(entryPath("/calculator"), "Создать блюдо", "primary", "plus")}</div>${recipes.map((r, i) => `<article class="list-item stack"><div class="between"><h3>${e(r.name)}</h3><button data-star="${i}" class="iconbtn" aria-label="Избранное: ${e(r.name)}" aria-pressed="${r.favorite}">${icon("heart")}</button></div><small>${e(r.ingredients.map((s) => s.name + " · " + fmt(s.grams) + " г").join(" / "))}</small><p>${nutrients(r.totals)}<br><small>${r.portions} порц. · ингредиенты ${fmt(r.ingredients.reduce((s, x) => s + x.grams, 0))} г · ${e(r.created)}</small></p><div class="actions"><button class="btn primary small" data-log="${i}">В дневник</button>${r.guide ? `<button class="btn outline small" data-guide="${i}" aria-haspopup="dialog">Рецепт</button>` : ""}${link(entryPath("/calculator?recipe=" + r.id), "Редактировать", "outline small")}${link(entryPath("/calculator?recipe=" + r.id + "&copy=1"), "Дублировать", "soft small")}</div></article>`).join("") || '<p class="empty">Сохраните своё первое блюдо в калькуляторе, чтобы снова добавить его одним действием.</p>'}`;
+    `<div class="between"><h2>Мои блюда</h2>${link(entryPath("/calculator"), "Создать блюдо", "primary", "plus")}</div>${recipes.map((r, i) => `<article class="list-item stack"><div class="between"><h3>${e(r.name)}</h3><button data-star="${i}" class="iconbtn" aria-label="Избранное: ${e(r.name)}" aria-pressed="${r.favorite}">${icon("heart")}</button></div><small>${e(r.ingredients.map((s) => s.name + " · " + fmt(s.grams) + " г").join(" / "))}</small><p>${nutrients(r.totals)}<br><small>${r.portions > 1 ? r.portions + " порц. · " : ""}блюдо ${fmt(r.dishWeight)} г${r.cookedWeight ? "" : " (по сумме ингредиентов)"} · ${e(r.created)}</small></p>${breakdown(fromRows(r.ingredients,1/r.portions),"Нутриенты на порцию")}<div class="actions"><button class="btn primary small" data-log="${i}">В дневник</button>${r.guide ? `<button class="btn outline small" data-guide="${i}" aria-haspopup="dialog">Рецепт</button>` : ""}${link(entryPath("/calculator?recipe=" + r.id), "Редактировать", "outline small")}${link(entryPath("/calculator?recipe=" + r.id + "&copy=1"), "Дублировать", "soft small")}</div></article>`).join("") || '<p class="empty">Сохраните своё первое блюдо в калькуляторе, чтобы снова добавить его одним действием.</p>'}`;
   $$("[data-guide]").forEach(button => {
     const r = recipes[button.dataset.guide];
     button.onclick = () => openRecipe({...r.guide, ingredients:r.ingredients, totals:r.totals});
@@ -414,7 +443,9 @@ export async function foods() {
             name: r.name,
             day: params.get("date") || today,
             meal: params.get("meal") || "lunch",
-            weight: r.cookedWeight ? r.cookedWeight / r.portions : null,
+            weight: r.dishWeight ? r.dishWeight / r.portions : null,
+            reference: Object.fromEntries(keys.map((k) => [k, r.totals[k] / r.portions])),
+            unitLabel: r.portions > 1 ? "Одна порция по рецепту" : "Всё блюдо",
           },
           (d) =>
             api("/api/diary", {

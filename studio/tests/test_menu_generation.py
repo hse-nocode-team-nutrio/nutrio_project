@@ -486,7 +486,7 @@ class MenuGenerationApiTests(TestCase):
             "diet": "Без специальных ограничений", "allergens": ["Орехи"],
         }, content_type="application/json")
         for meal, name in zip(self.ai_result["meals"], ["Шоколад тёмный", "Миндаль", "Банан,", "Хлеб ржаной"]):
-            meal["sideId"] = Food.objects.get(name__startswith=name).pk
+            meal["sideId"] = Food.objects.get(name__startswith=name, source__contains="fdc.nal.usda.gov").pk
         complete.return_value = self.ai_result
         result = self.start_and_wait().json()
         self.assertEqual(result["status"], "completed")
