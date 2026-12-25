@@ -14,15 +14,19 @@ OpenRouter, Yandex AI Studio и многие другие сервисы. Поэ
 
 import base64
 import json
+import logging
 import os
 import re
+import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from studio.services.common import Problem
 
-NOT_CONFIGURED = "Сервис распознавания пока не подключён. Вы можете добавить ингредиенты вручную."
+NOT_CONFIGURED = "ИИ-сервис пока не подключён. Проверьте PHOTO_API_URL, PHOTO_API_KEY и PHOTO_MODEL."
+MENU_NOT_CONFIGURED = "Генератор меню пока не подключён. Проверьте MENU_API_URL, MENU_API_KEY и MENU_MODEL или общие PHOTO_* настройки."
 MAX_RESPONSE = 512_000
+logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """Ты — помощник приложения для подсчёта калорий. Тебе присылают фотографию.
 Определи, есть ли на ней еда, и оцени блюдо. Ответь ТОЛЬКО одним JSON-объектом без пояснений
@@ -71,6 +75,30 @@ def _settings():
     except ValueError:
         timeout = 60.0
     return url, key, model, timeout
+
+
+def _menu_settings():
+    """Настройки текстовой модели; при их отсутствии используются PHOTO_*."""
+    url = (os.getenv("MENU_API_URL") or os.getenv("PHOTO_API_URL") or "").strip()
+    key = (os.getenv("MENU_API_KEY") or os.getenv("PHOTO_API_KEY") or "").strip()
+    model = (os.getenv("MENU_MODEL") or os.getenv("PHOTO_MODEL") or "").strip()
+    if not url or not key or not model:
+        raise Problem(MENU_NOT_CONFIGURED, 503)
+    if not url.startswith("https://"):
+        raise Problem("Адрес ИИ-сервиса для меню должен начинаться с https://.", 503)
+    try:
+        timeout = float(os.getenv("MENU_TIMEOUT", "") or 35)
+    except ValueError:
+        timeout = 35.0
+    if not 1 <= timeout <= 300:
+        timeout = 35.0
+    try:
+        max_tokens = int(os.getenv("MENU_MAX_TOKENS", "") or 2200)
+    except ValueError:
+        max_tokens = 2200
+    if not 256 <= max_tokens <= 8000:
+        max_tokens = 2200
+    return url, key, model, timeout, max_tokens
 
 
 def build_payload(image: bytes, model: str, system_prompt=SYSTEM_PROMPT, user_prompt=USER_PROMPT) -> dict:
@@ -158,5 +186,82 @@ def recognize_image(image: bytes, *, system_prompt=SYSTEM_PROMPT, user_prompt=US
     try:
         reply = json.loads(raw)
     except (ValueError, UnicodeError):
+        logger.warning("Vision provider returned invalid JSON: %r", raw[:500])
         raise Problem("Сервис распознавания вернул некорректный JSON.", 502)
-    return parse_answer(reply)
+    try:
+        return parse_answer(reply)
+    except Problem:
+        logger.warning("Vision provider returned unexpected format: %r", raw[:800])
+        raise
+
+
+def complete_json(system_prompt: str, user_prompt: str) -> dict:
+    """Выполняет ограниченный по времени и размеру текстовый запрос к ИИ."""
+    url, key, model, timeout, max_tokens = _menu_settings()
+    payload = {
+        "model": model,
+        "temperature": 0.3,
+        "max_tokens": max_tokens,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+    request = Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "Authorization": f"Bearer {key}",
+        },
+        method="POST",
+    )
+    started = time.monotonic()
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            raw = response.read(MAX_RESPONSE + 1)
+    except HTTPError as error:
+        logger.warning(
+            "Menu provider HTTP error: status=%s elapsed_ms=%s",
+            error.code,
+            round((time.monotonic() - started) * 1000),
+        )
+        if error.code in (402, 429):
+            raise Problem("Превышен лимит запросов к ИИ. Попробуйте позже.", 429)
+        if error.code in (401, 403):
+            raise Problem("ИИ-сервис отклонил ключ доступа. Проверьте MENU_API_KEY или PHOTO_API_KEY.", 502)
+        if error.code in (408, 425, 500, 502, 503, 504):
+            raise Problem("ИИ-сервис временно перегружен. Повторите запрос через минуту.", 503)
+        raise Problem("ИИ-сервис не смог сформировать меню.", 502)
+    except (URLError, TimeoutError, OSError):
+        logger.warning(
+            "Menu provider unavailable: elapsed_ms=%s",
+            round((time.monotonic() - started) * 1000),
+        )
+        raise Problem("ИИ отвечает дольше обычного. Повторите запрос через минуту.", 503)
+    logger.info(
+        "Menu provider response: model=%s elapsed_ms=%s prompt_chars=%s",
+        model,
+        round((time.monotonic() - started) * 1000),
+        len(system_prompt) + len(user_prompt),
+    )
+    if len(raw) > MAX_RESPONSE:
+        raise Problem("Ответ ИИ-сервиса слишком большой.", 502)
+    try:
+        reply = json.loads(raw)
+    except (ValueError, UnicodeError):
+        logger.warning("Menu provider returned invalid JSON: %r", raw[:500])
+        raise Problem("ИИ-сервис вернул некорректный ответ.", 502)
+    # Some gateways report a provider error inside a successful HTTP response.
+    error = reply.get("error") if isinstance(reply, dict) else None
+    if isinstance(error, dict) and str(error.get("code")) in {
+        "402", "429", "insufficient_quota", "rate_limit_exceeded", "RESOURCE_EXHAUSTED",
+    }:
+        raise Problem("Превышен лимит запросов к ИИ. Попробуйте позже.", 429)
+    try:
+        return parse_answer(reply)
+    except Problem:
+        logger.warning("Menu provider returned unexpected format: %r", raw[:800])
+        raise

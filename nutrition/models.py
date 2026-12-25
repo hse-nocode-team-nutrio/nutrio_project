@@ -18,6 +18,7 @@ class Food(models.Model):
     fat = models.DecimalField(max_digits=5, decimal_places=2)
     carbs = models.DecimalField(max_digits=5, decimal_places=2)
     source = models.URLField(blank=True)
+    ai_generated = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["name", "pk"]

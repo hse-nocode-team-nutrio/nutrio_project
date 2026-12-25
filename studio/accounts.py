@@ -13,6 +13,7 @@ from nutrition.models import Favorite, Food
 from studio.meals import MEAL_LABELS
 from studio.models import Conversation, Notice, Profile
 from studio.services.common import Problem, body, choice, endpoint, event, number, profile, title
+from studio.services.menu_preferences import validate_setup, weight_goal
 from studio.services.targets import estimate, manual, plan
 
 User = get_user_model()
@@ -175,6 +176,24 @@ def personal(req):
                 event(req.user, "onboarding_completed")
         elif not p.complete:
             raise Problem("Завершите анкету.", 403)
+        elif action == "tastes":
+            answers = dict(p.answers)
+            if "likes" in d and "dislikes" in d:
+                answers["dislikes"] = []
+                for step in (5, 6):
+                    answers.update(validate_step(step, d, answers))
+            if "diet" in d:
+                answers.update(validate_step(7, {"allergens": answers.get("allergens", []), **d}, answers))
+            if "goal" in d:
+                answers.update(validate_step(3, d, answers))
+                if "weightGoal" in d:
+                    setup = answers.setdefault("menuSetup", {})
+                    setup.pop("weightGoal", None)
+                    setup.pop("pace", None)
+                    setup.update(weight_goal(d, answers))
+            p.answers = answers
+        elif action == "menuSetup":
+            p.answers["menuSetup"] = validate_setup(d.get("setup"), p.answers)
         elif action == "meals":
             p.answers["meals"] = number(d.get("meals"), 1, 16, "Приёмы пищи", integer=True)
         elif action == "renameMeal":
@@ -183,7 +202,8 @@ def personal(req):
             p.answers.setdefault("mealNames", {})[key] = label
         elif action == "edit":
             answers = dict(p.answers)
-            for step in range(1, 8):
+            # The personal-details tab never overwrites newer results of dish ratings.
+            for step in range(1, 5 if d.get("detailsOnly") is True else 8):
                 # Preferences can be moved between lists in a single edit.
                 if step == 5:
                     answers["dislikes"] = []
@@ -225,6 +245,16 @@ def personal(req):
             Favorite.objects.bulk_create(
                 [Favorite(user=req.user, food=f) for f in foods], ignore_conflicts=True
             )
+        if "menuSetup" in p.answers and action in ("edit", "tastes"):
+            setup = p.answers["menuSetup"]
+            target = setup.get("weightGoal")
+            goal = p.answers.get("goal")
+            current = p.answers.get("weight")
+            if target and not (goal == "lose" and target < current or goal == "gain" and target > current):
+                setup.pop("weightGoal", None)
+                setup.pop("pace", None)
+            if action == "edit" and d.get("targetMode") in ("estimate", "manual"):
+                setup.pop("targets", None)
         p.save()
         req.user.first_name = p.answers.get("name", req.user.first_name)
         req.user.save(update_fields=["first_name"])

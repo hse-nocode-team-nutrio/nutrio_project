@@ -35,5 +35,9 @@ def unseed(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("studio", "0004_cooked_vegetables_and_favorites")]
+    dependencies = [
+        ("studio", "0007_menu_saved_recipes"),
+        # Модель Food получила поле ai_generated в командной миграции, его должна видеть загрузка каталога.
+        ("nutrition", "0003_food_ai_generated"),
+    ]
     operations = [migrations.RunPython(seed, unseed)]

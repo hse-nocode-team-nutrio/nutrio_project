@@ -1,17 +1,30 @@
 import json
+import logging
 import os
 from datetime import timedelta
+from uuid import UUID
 
 from django.conf import settings
 from django.db import transaction
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
 from studio.accounts import DEFAULT_PREFS, throttle
 from studio.kitchen import valid_id
-from studio.models import Conversation, Log, Message, Notice
+from studio.menu_jobs import MenuQueueFull, enqueue_menu, fail_if_stale
+from studio.models import Conversation, Log, MenuGeneration, Message, Notice
 from studio.services import agent, photo
-from studio.services.common import Problem, body, choice, endpoint, event, profile, title
+from studio.services.menu_balance import day_totals
+from studio.services.menu_generation import (
+    generation_payload,
+    menu_defaults,
+    save_menu_recipes,
+    validate_input,
+)
+from studio.services.common import Problem, body, choice, endpoint, event, number, profile, title
+
+logger = logging.getLogger(__name__)
 
 NEUTRAL = {
     "welcome": "Добро пожаловать! Можно начать с одного блюда, которое вы сегодня ели.",
@@ -148,3 +161,122 @@ def notice(req):
         except Problem:
             pass
     return {"notice": {"id": n.pk, "text": message}}
+
+
+@endpoint("GET")
+def menu_config(req):
+    return menu_defaults(req.user)
+
+
+def _menu_job_response(generation):
+    status = 202 if generation.status == MenuGeneration.Status.PENDING else 200
+    return JsonResponse(
+        generation_payload(generation),
+        status=status,
+        json_dumps_params={"ensure_ascii": False},
+    )
+
+
+@endpoint("POST")
+def menu_generate(req):
+    d = body(req)
+    try:
+        request_id = UUID(str(d.get("requestId")))
+    except (ValueError, TypeError, AttributeError):
+        raise Problem("Обновите форму генератора и повторите запрос.")
+
+    existing = MenuGeneration.objects.filter(
+        user=req.user,
+        request_id=request_id,
+    ).first()
+    if existing:
+        return _menu_job_response(fail_if_stale(existing))
+
+    # Ошибки формы возвращаем сразу, не создавая фоновое задание.
+    payload = validate_input(req.user, d)
+    throttle(f"menu:{req.user.pk}", 5, 3600)
+    generation, created = MenuGeneration.objects.get_or_create(
+        user=req.user,
+        request_id=request_id,
+        defaults={
+            "status": MenuGeneration.Status.PENDING,
+            "request_payload": payload,
+            "is_test": profile(req.user).is_test,
+        },
+    )
+    if not created:
+        return _menu_job_response(fail_if_stale(generation))
+
+    event(req.user, "menu_generation_started")
+    try:
+        enqueue_menu(generation.pk)
+    except MenuQueueFull:
+        generation.status = MenuGeneration.Status.FAILED
+        generation.error = "Очередь генерации заполнена. Повторите запрос через несколько минут."
+        generation.completed = timezone.now()
+        generation.save(update_fields=["status", "error", "completed", "updated"])
+        event(req.user, "menu_generation_failed")
+        raise Problem(generation.error, 503)
+    except Exception:
+        generation.status = MenuGeneration.Status.FAILED
+        generation.error = "Не удалось запустить генерацию. Повторите запрос."
+        generation.completed = timezone.now()
+        generation.save(update_fields=["status", "error", "completed", "updated"])
+        event(req.user, "menu_generation_failed")
+        logger.exception("Could not enqueue menu generation: id=%s", generation.pk)
+        raise Problem(generation.error, 503)
+
+    return _menu_job_response(generation)
+
+
+@endpoint("GET")
+def menu_status(req, generation_id):
+    generation = get_object_or_404(
+        MenuGeneration,
+        user=req.user,
+        pk=valid_id(generation_id),
+    )
+    return generation_payload(fail_if_stale(generation))
+
+
+@endpoint("POST")
+def menu_feedback(req, generation_id):
+    d = body(req)
+    with transaction.atomic():
+        generation = get_object_or_404(
+            MenuGeneration.objects.select_for_update(), user=req.user, pk=valid_id(generation_id),
+            status=MenuGeneration.Status.COMPLETED,
+        )
+        action = d.get("action")
+        if action == "snacks":
+            options = generation.menu.get("snackOptions", [])
+            if generation.accepted is not None or not options:
+                raise Problem("Перекусы в этом меню уже нельзя изменить.", 409)
+            generation.menu["snackIndex"] = number(d.get("index"), -1, len(options) - 1, "Вариант", integer=True)
+            generation.totals, generation.within_target = day_totals(generation.menu, generation.targets)
+            generation.save(update_fields=["menu", "totals", "within_target", "updated"])
+        elif action in ("accept", "reject"):
+            if generation.accepted is not None:
+                raise Problem("Решение по этому меню уже сохранено.", 409)
+            if action == "accept":
+                save_menu_recipes(generation)
+            generation.accepted = action == "accept"
+            generation.decided = timezone.now()
+            generation.save(update_fields=["accepted", "decided"])
+            event(req.user, "menu_accepted" if generation.accepted else "menu_rejected")
+        elif action == "rate":
+            if generation.accepted is not True:
+                raise Problem("Оценить можно только принятое меню.")
+            if generation.rating is not None:
+                raise Problem("Вы уже оценили это меню.", 409)
+            generation.rating = number(d.get("rating"), 1, 5, "Оценка", integer=True)
+            comment = d.get("comment", "")
+            if not isinstance(comment, str) or len(comment) > 500:
+                raise Problem("Комментарий должен содержать не более 500 символов.")
+            generation.comment = comment.strip()
+            generation.rated = timezone.now()
+            generation.save(update_fields=["rating", "comment", "rated"])
+            event(req.user, "menu_rated")
+        else:
+            raise Problem("Неизвестное действие.")
+    return generation_payload(generation)

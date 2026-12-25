@@ -27,6 +27,7 @@ import {
   fmt,
   keys,
   labels,
+  goalLabels,
   meals,
   nutrients,
   id,
@@ -81,7 +82,7 @@ export function portionForm(
     return result;
   });
 }
-function balance(d) {
+function balance(d, goal) {
   const energy = d.totals.kcal,
     target = d.targets.kcal,
     left = target ? target - energy : null;
@@ -92,13 +93,15 @@ function balance(d) {
     d.targetsSource === "estimate"
       ? '<p class="hint">Норма рассчитана по вашей анкете как ориентир поддержания веса. Свою цель можно задать в профиле.</p>'
       : "";
-  return `<section class="card stack"><div class="between"><h2>Дневной баланс</h2>${link("/profile", "Мои цели", "ghost small")}</div><div class="balance-body"><div class="ring" style="--progress:${target ? Math.min(100, (energy / target) * 100) : 0}%"><div><b>${fmt(energy, 0)}</b><small>${target ? "из " + fmt(target) + " ккал" : "ккал записано"}</small></div></div><div class="bars">${keys
+  return `<section class="card stack"><div class="between"><h2>Дневной баланс</h2>${link("/profile", "Мои цели", "ghost small")}</div>
+    ${goalLabels[goal] ? `<p class="tag">Цель питания — ${e(goalLabels[goal])}</p>` : ""}
+    <div class="balance-body"><div class="ring" style="--progress:${target ? Math.min(100, (energy / target) * 100) : 0}%"><div><b>${fmt(energy, 0)}</b><small>${target ? "из " + fmt(target) + " ккал" : "ккал записано"}</small></div></div><div class="bars">${keys
     .slice(1)
     .map(
       (k, i) =>
         `<p><span>${labels[i + 1]}</span><b>${fmt(d.totals[k])} / ${fmt(d.targets[k])} г</b></p><progress aria-label="${labels[i + 1]}" aria-valuetext="${fmt(d.totals[k])} из ${fmt(d.targets[k])} г" style="--bar:${["var(--green)", "var(--copper)", "var(--teal)"][i]}" value="${Math.min(d.totals[k], d.targets[k] || 1)}" max="${d.targets[k] || 1}"></progress>`,
     )
-    .join("")}</div></div>${plan}${source}<p class="hint">${!d.logs.length ? "За этот день пока нет записей." : target ? (energy > target ? "Выше ориентира по записям на " : "До ориентира по записям ") + fmt(Math.abs(target - energy), 0) + " ккал." : "Можно установить дневную цель в профиле."}</p></section>`;
+    .join("")}</div></div>${plan}${source}<p class="hint">${!d.logs.length ? "За этот день пока нет записей." : target ? (energy > target ? "Выше ориентира по записям на " : "До ориентира по записям ") + fmt(Math.abs(target - energy), 0) + " ккал." : "Дневные ориентиры КБЖУ можно задать в профиле."}</p></section>`;
 }
 function chart(week) {
   const values = week.filter((w) => w.value != null),
@@ -151,7 +154,13 @@ export async function journal() {
   const dash = page === "dashboard";
   root.innerHTML = `${head(dash ? "Здравствуйте, " + (p.answers.name || "друг") + "!" : "Дневник питания", dash ? "Питайтесь с заботой о себе." : "Ваши блюда и порции по дням.", ds(day, { weekday: "long", day: "numeric", month: "long" }))}<div class="stack-lg">${dayNav(day)}${
     dash
-      ? `<div class="split">${balance(d)}${chart(d.week)}</div><div class="actions-grid"><button type="button" class="action-tile" data-quick-for="">${icon("search")}<b>Добавить продукт</b><small>Найти продукт и ввести граммы</small></button>${[
+      ? `<div class="split">${balance(d, p.answers.goal)}${chart(d.week)}</div><div class="actions-grid"><button type="button" class="action-tile" data-quick-for="">${icon("search")}<b>Добавить продукт</b><small>Найти продукт и ввести граммы</small></button>${[
+          [
+            "menu",
+            "bowl",
+            "Генерация меню",
+            "Выбрать блюда по вкусу",
+          ],
           [
             "calculator",
             "calculator",
@@ -168,7 +177,7 @@ export async function journal() {
             "assistant",
             "chat",
             "Спросить нутрициолога",
-            "ИИ-нутрициолог в разработке",
+            "Личный чат о питании",
           ],
         ]
           .map(
@@ -176,7 +185,7 @@ export async function journal() {
               `<a class="action-tile" href="${e(path === "assistant" ? "/assistant" : entryPath("/" + path))}">${icon(i)}<b>${t}</b><small>${sub}</small></a>`,
           )
           .join("")}</div>`
-      : balance(d)
+      : balance(d, p.answers.goal)
   }<div class="split">${mealList(d)}<section class="card shelf stack"><div class="line">${face}<h2>Nutrio</h2></div><p>Хотите разобраться в своих показателях КБЖУ?</p>${link("/assistant", "Открыть чат", "outline", "chat")}</section></div></div>`;
   $$("[data-recipes-for]", root).forEach(button => {
     button.onclick = async () => {

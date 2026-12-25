@@ -3,10 +3,12 @@ from pathlib import Path
 
 from django.db import migrations
 
-# Готовая еда сетей с названием сети в имени («Пицца Пепперони, Додо Пицца»).
-# КБЖУ на 100 г переписаны с официального сайта сети (карточка товара,
-# «Пищевая ценность на 100 г»); ссылка на карточку лежит в поле source.
-CATALOG = Path(__file__).resolve().parent.parent / "catalog_brands_2026.json"
+# Каталог больше 1000 позиций: ещё около 800 частых продуктов и блюд
+# (супы, вторые блюда, салаты, выпечка, мясо, рыба, молочные продукты, овощи,
+# фрукты, напитки и другие). Значения на 100 г взяты из таблиц справочника
+# health-diet.ru, ссылка на страницу таблицы лежит в поле source каждой позиции.
+# У готовых блюд это средние значения по рецепту справочника.
+CATALOG = Path(__file__).resolve().parent.parent / "catalog_2026_more.json"
 
 
 def rows():
@@ -39,5 +41,5 @@ def unseed(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("studio", "0005_catalog_2026")]
+    dependencies = [("studio", "0009_catalog_brands_2026")]
     operations = [migrations.RunPython(seed, unseed)]

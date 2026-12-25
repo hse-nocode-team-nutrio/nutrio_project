@@ -25,6 +25,7 @@ async function start() {
     calculator: ["kitchen", "calculator"],
     foods: ["kitchen", "foods"],
     "photo-analysis": ["intelligence", "photo"],
+    menu: ["menu", "planner"],
     assistant: ["intelligence", "chat"],
     analytics: ["analytics", "analytics"],
   };

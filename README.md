@@ -197,3 +197,14 @@ python3 start.py
 
 Дневник, калькулятор и рецепты работают сразу. Для распознавания фотографий локально задайте `PHOTO_API_URL`, `PHOTO_MODEL` и `PHOTO_API_KEY` по образцу `.env.example`. Ключи и пароли хранятся в окружении. [Инструкция по настройке фотоанализа](https://github.com/hse-nocode-team-nutrio/nutrio_project/blob/feature/nutrio-v2/docs/photo-recognition.md)
 
+## Генератор меню
+
+Бизнес-логика, API, аналитика и ограничения первой версии описаны
+в [docs/menu-generation.md](docs/menu-generation.md).
+
+Генератор доступен во вкладке «Меню» и из раздела «Мой нутрициолог».
+Он выполняется как фоновое задание: API сразу возвращает `202`,
+а интерфейс получает результат через `GET /api/menu/<id>`.
+Для меню можно задать отдельные `MENU_API_URL`, `MENU_API_KEY`, `MENU_MODEL`,
+`MENU_TIMEOUT` и `MENU_MAX_TOKENS`; без них используются общие `PHOTO_*` настройки.
+

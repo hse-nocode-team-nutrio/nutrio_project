@@ -34,6 +34,12 @@ const eventLabels = {
   photo_analysis_failed: "Ошибка фотоанализа",
   agent_message_sent: "Сообщение помощнику отправлено",
   agent_response_received: "Ответ помощника получен",
+  menu_generation_started: "Генерация меню начата",
+  menu_generation_completed: "Меню успешно сгенерировано",
+  menu_generation_failed: "Ошибка генерации меню",
+  menu_accepted: "Меню принято",
+  menu_rejected: "Меню отклонено",
+  menu_rated: "Меню оценено",
   agent_popup_shown: "Подсказка показана",
   agent_popup_clicked: "Ответ на подсказку",
   agent_popup_dismissed: "Подсказка закрыта",
@@ -46,6 +52,7 @@ const featureInfo = {
   recipes: ["Рецепты", "Создали хотя бы один рецепт"],
   photo: ["Фотоанализ", "Запустили хотя бы один анализ"],
   chat: ["ИИ-помощник", "Отправили хотя бы одно сообщение"],
+  menu: ["Генератор меню", "Получили хотя бы одно корректное меню"],
 };
 
 const pct = (value) => (value == null ? "—" : `${fmt(value)}%`);
@@ -93,7 +100,8 @@ function adoptionDetails(key, metrics) {
   if (key === "diary") return `Сохранений: ${fmt(metrics.logs)} · на автора: ${fmt(metrics.logsPerUser)}`;
   if (key === "recipes") return `Создано: ${fmt(metrics.recipes)} · авторов: ${fmt(metrics.recipeAuthors)}`;
   if (key === "photo") return `Успешно: ${pct(metrics.photoSuccessRate)} · ошибок: ${fmt(metrics.photoErrors)}`;
-  return `Сообщений: ${fmt(metrics.chats)} · с ответом: ${pct(metrics.chatResponseRate)}`;
+  if (key === "chat") return `Сообщений: ${fmt(metrics.chats)} · с ответом: ${pct(metrics.chatResponseRate)}`;
+  return `Меню: ${fmt(metrics.menuGenerated)} · принято: ${pct(metrics.menuAcceptanceRate)}`;
 }
 
 function renderReport(data) {
@@ -120,6 +128,14 @@ function renderReport(data) {
     ["Сообщения помощнику", m.chats, "agent_message_sent"],
     ["Получено ответов помощника", m.chatResponses, "agent_response_received"],
     ["Доля сообщений с ответом", pct(m.chatResponseRate), "Ответы / сообщения"],
+    ["Успешные генерации меню", m.menuGenerated, "menu_generation_completed"],
+    ["Принятые меню", m.menuAccepted, "menu_accepted"],
+    ["Отклонённые меню", m.menuRejected, "menu_rejected"],
+    ["Доля принятых меню", pct(m.menuAcceptanceRate), "Принятые / успешно сгенерированные"],
+    ["Меню в пределах целевых КБЖУ", m.menuCompliant, "MenuGeneration.within_target = true"],
+    ["Доля меню в пределах целевых КБЖУ", pct(m.menuComplianceRate), "Соответствующие / успешно сгенерированные"],
+    ["Оценки меню", m.menuRated, "menu_rated"],
+    ["Средняя оценка меню", m.menuAverageRating == null ? "—" : `${fmt(m.menuAverageRating, 2)} / 5`, "Среднее MenuGeneration.rating"],
     ["Показы подсказок", m.popupShown, "agent_popup_shown"],
     ["Ответы на подсказки", m.popupClicks, "agent_popup_clicked"],
     ["CTR подсказок", pct(m.popupRate), "Ответы / показы"],

@@ -1,4 +1,5 @@
 """Create a local environment, migrate the database and start a loopback-only server."""
+import argparse
 import os
 from pathlib import Path
 import shutil
@@ -27,6 +28,10 @@ def install_requirements(python, env):
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Запуск Nutrio для локальной проверки.")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args()
     root = Path(__file__).resolve().parent
     os.chdir(root)
     env = root / ".venv"
@@ -41,8 +46,8 @@ def main():
         subprocess.run([base_python, "-m", "venv", str(env)], check=True)
     install_requirements(python, env)
     subprocess.run([python, "manage.py", "migrate", "--noinput"], check=True)
-    print("Откройте http://127.0.0.1:8000/ в браузере. Для остановки нажмите Ctrl+C.", flush=True)
-    return subprocess.call([python, "manage.py", "runserver", "127.0.0.1:8000", "--noreload"])
+    print(f"Откройте http://{args.host}:{args.port}/ в браузере. Для остановки нажмите Ctrl+C.", flush=True)
+    return subprocess.call([python, "manage.py", "runserver", f"{args.host}:{args.port}", "--noreload"])
 
 
 if __name__ == "__main__":

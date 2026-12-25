@@ -1,14 +1,14 @@
 from datetime import timedelta
 
 from django.core.paginator import Paginator
-from django.db.models import Case, Exists, IntegerField, OuterRef, Q, Value, When
+from django.db.models import Case, Exists, F, IntegerField, OuterRef, Prefetch, Q, Value, When
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
 from nutrition.forms import LabelForm
 from nutrition.models import Favorite, Food
-from studio.meals import MEAL_LABELS, meal_options
-from studio.models import FoodDetail, Log, Recipe
+from studio.meals import MEAL_LABELS, meal_options, selected_snacks
+from studio.models import FoodDetail, Log, MenuGeneration, Recipe
 from studio.services.common import (
     Problem,
     body,
@@ -119,6 +119,11 @@ def food_dict(f):
 def catalog(req):
     foods = Food.available(req.user).select_related("detail")
     if req.method == "GET":
+        if req.GET.get("filter") == "preferences":
+            # Autocomplete only needs names and search metadata, not full recipes or nutrition.
+            names = foods.values("name", category=F("detail__category"), aliases=F("detail__aliases"))
+            recipes = Recipe.objects.filter(user=req.user).order_by("-created").values_list("name", flat=True)
+            return {"foods": list(names), "recipes": list(recipes)}
         foods = foods.annotate(fav=Exists(Favorite.objects.filter(user=req.user, food_id=OuterRef("pk"))))
         if req.GET.get("filter") == "pinned":
             return {"foods": [food_dict(f) for f in foods.filter(fav=True).order_by("name", "pk")]}
@@ -226,6 +231,17 @@ def revision(obj, d):
         raise Problem("Запись изменилась в другой вкладке. Откройте актуальную версию.", 409)
 
 
+def saved_guide(recipe):
+    # Reuse the accepted menu, including menus saved before recipe cards existed.
+    # An edited recipe may no longer correspond to the old preparation steps.
+    for source in getattr(recipe, "source_menus", []):
+        for meal in source.menu.get("meals", []) + selected_snacks(source.menu):
+            if (recipe.portions == 1 and recipe.ingredients == meal["ingredients"]
+                    and recipe.name == f"{meal['label']}. {meal['name']}"[:120]):
+                return {k: meal.get(k) for k in ("name", "label", "steps", "photo", "sideId")}
+    return None
+
+
 def recipe_dict(r):
     return {
         "id": r.pk,
@@ -247,7 +263,9 @@ def recipes(req):
     if req.method == "GET":
         if req.GET.get("id"):
             return recipe_dict(get_object_or_404(qs, pk=valid_id(req.GET["id"])))
-        return {"recipes": [recipe_dict(r) for r in qs.order_by("-favorite", "-created")]}
+        menus = MenuGeneration.objects.filter(user=req.user, accepted=True).only("menu")
+        qs = qs.prefetch_related(Prefetch("menu_generations", queryset=menus, to_attr="source_menus"))
+        return {"recipes": [dict(recipe_dict(r), guide=saved_guide(r)) for r in qs.order_by("-favorite", "-created")]}
     d = body(req)
 
     def save():
