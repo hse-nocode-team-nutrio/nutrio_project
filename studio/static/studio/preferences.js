@@ -1,4 +1,4 @@
-import { $, $$, api, e, toast } from "./ui.js";
+import { $, $$, api, e, toast, allergens } from "./ui.js";
 
 // These are preference labels only. They are never used as nutritional data.
 const dishes = {
@@ -72,7 +72,14 @@ const avoid = {
   "Острое":"🌶️", "Сахар":"🍬", "Кофеин":"☕",
 };
 
-const labels = { likes: "Люблю", dislikes: "Не люблю" };
+const labels = {
+  likes: "Люблю",
+  dislikes: "Не люблю",
+  nevers: "Предпочитаю не есть",
+  include: "Добавить в меню",
+  exclude: "Исключить в этом меню",
+  allergens: "Аллергии и ограничения",
+};
 
 export function pickerMarkup(key) {
   return `<section class="pref stack" id="${key}" data-pref="${key}">
@@ -83,9 +90,6 @@ export function pickerMarkup(key) {
       <label>Категория<select><option value="">Все категории</option></select></label>
     </div>
     <button class="btn soft pref-add" type="button" hidden></button>
-    ${key==="dislikes" ? `<div class="food-tiles avoid-grid">${Object.entries(avoid).map(([v, emoji]) =>
-      `<label class="food-tile"><input type="checkbox" name="avoid" value="${e(v)}"><span aria-hidden="true">${emoji}</span><b>${e(v)}</b></label>`
-    ).join("")}</div>` : ""}
     <p class="hint" role="status"></p>
     <div class="chips pref-options"></div>
     <div class="between">
@@ -111,6 +115,7 @@ export function bindPickers(answers) {
       if (names[i]) add(names[i], category, aliases[names[i]]);
 
   for (const name of [...ingredients, ...Object.keys(avoid)]) add(name, "Основные продукты", aliases[name]);
+  for (const name of [...allergens, "Глютен", "Лактоза", "Морепродукты"]) add(name, "Аллергены и ограничения");
 
   const selections = {};
   for (const key of Object.keys(labels))
@@ -118,8 +123,8 @@ export function bindPickers(answers) {
 
   const views = $$(".pref[data-pref]").map(container => {
     const key = container.dataset.pref;
-    const other = key === "likes" ? "dislikes" : "likes";
-    const selected = selections[key], excluded = selections[other];
+    const other = key === "likes" ? "dislikes" : key === "dislikes" ? "likes" : null;
+    const selected = selections[key], excluded = other ? selections[other] : new Map();
     const input = $("input", container), category = $("select", container);
     const picked = $(".pref-picked", container), options = $(".pref-options", container);
     const own = $(".pref-add", container), more = $(".pref-more", container);
@@ -158,8 +163,14 @@ export function bindPickers(answers) {
         results.sort(([a], [b]) => rank(a) - rank(b));
       }
       if (offset >= results.length) offset = 0;
-      own.hidden = !query || selected.has(query) || excluded.has(query) || results[0]?.[0] === query;
-      own.textContent = "＋ Добавить «" + (entries.get(query)?.name || input.value.trim()) + "»";
+      // При выбранной категории без поиска можно выбрать категорию целиком.
+      const wholeCategory = !query && category.value;
+      own.hidden = wholeCategory
+        ? selected.has(normalize(category.value)) || excluded.has(normalize(category.value))
+        : !query || selected.has(query) || excluded.has(query) || results[0]?.[0] === query;
+      own.textContent = wholeCategory
+        ? "＋ Вся категория «" + category.value + "»"
+        : "＋ Добавить «" + (entries.get(query)?.name || input.value.trim()) + "»";
       if (grid && !grid.hidden) {
         hint.hidden = options.hidden = more.parentElement.hidden = true;
         return;
@@ -201,7 +212,8 @@ export function bindPickers(answers) {
       $$("[data-pick]", options).find(b => b.dataset.pick === name)?.focus({ preventScroll: true });
     };
     own.onclick = () => {
-      if (!selected.has(normalize(input.value))) choose(input.value);
+      const value = input.value.trim() || category.value;
+      if (value && !selected.has(normalize(value))) choose(value);
       input.focus();
     };
     input.onkeydown = ev => {

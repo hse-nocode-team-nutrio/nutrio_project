@@ -69,7 +69,7 @@ def permitted(item, answers):
         word in text for word in ("мед", "молок", "яйц", "творог", "йогурт", "сметан", "сливки")
     ) or matches("сыр", text)):
         return False
-    return not any(matches(v, text) for key in ("allergens", "dislikes") for v in answers.get(key, []))
+    return not any(matches(v, text) for key in ("allergens", "dislikes", "nevers") for v in answers.get(key, []))
 
 
 def matching_dishes(catalog, answers, original):
@@ -83,7 +83,7 @@ def matching_dishes(catalog, answers, original):
             if not item:
                 break
             items.append((item, grams))
-        if len(items) != len(ingredients) or any(matches(v, normalized(name)) for v in answers.get("dislikes", [])):
+        if len(items) != len(ingredients) or any(matches(v, normalized(name)) for v in answers.get("dislikes", []) + answers.get("nevers", [])):
             continue
         yield kind, name, items, photo
 
@@ -109,7 +109,7 @@ def _quick_meals(catalog, answers, original):
     for base, prefix, grams, step in bases:
         for label, protein, amount in fillings:
             name = f"{base} с {label} и авокадо"
-            if name in original or any(matches(v, normalized(name)) for v in answers.get("dislikes", [])):
+            if name in original or any(matches(v, normalized(name)) for v in answers.get("dislikes", []) + answers.get("nevers", [])):
                 continue
             items = []
             for part, weight in [(prefix, grams), (protein, amount), ("Авокадо,", 80), ("Огурец", 70)]:
