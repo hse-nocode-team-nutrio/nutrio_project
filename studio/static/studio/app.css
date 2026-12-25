@@ -2164,3 +2164,15 @@ dialog:has(.recipe-info) .iconbtn { flex:none; }
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
+
+/* Анимация ожидания генерации меню */
+.cooking-emoji {
+  font-size: 56px;
+  text-align: center;
+  animation: cook-bounce 1.6s ease-in-out infinite;
+}
+@keyframes cook-bounce {
+  0%, 100% { transform: translateY(0) rotate(-8deg); }
+  50% { transform: translateY(-12px) rotate(8deg); }
+}
+#cooking-phrase { text-align: center; }

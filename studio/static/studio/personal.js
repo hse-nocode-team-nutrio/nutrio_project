@@ -1,4 +1,4 @@
-import { allergyTiles, readAllergies, tasteProfile, tasteSummary, goalDetails } from "./tastes.js";
+import { tasteProfile, tasteSummary, goalDetails } from "./tastes.js";
 import { bindPickers, pickerMarkup } from "./preferences.js";
 import { profileCard, editTargets } from "./micros.js";
 import {
@@ -114,7 +114,7 @@ export async function onboarding() {
   const drafts = {};
   function show() {
     const a = p.answers;
-    const preference = step === 5 ? "likes" : step === 6 ? "dislikes" : null;
+    const preference = step === 5 ? "likes" : step === 6 ? "dislikes" : step === 7 ? "allergens" : null;
     const diet = select("diet", "Тип питания", same(diets), a.diet);
     const goalDesc = [
       "Хочу питаться разнообразно и формировать полезные привычки.",
@@ -166,7 +166,7 @@ export async function onboarding() {
         content = pickerMarkup(preference);
         break;
       case 7:
-        content = `${allergyTiles(a)}${check("noAllergy", "Нет известных аллергий", a.allergens?.length === 0)}${diet}`;
+        content = `${pickerMarkup(preference)}${check("noAllergy", "Нет известных аллергий", false)}${diet}`;
         break;
       case 8:
         content = `<p><b>${e(a.name)}</b> · Цель питания — ${e(goalLabels[a.goal])}</p>
@@ -199,11 +199,10 @@ export async function onboarding() {
     if (step === 7) {
       const none = $("[name=noAllergy]");
       none.onchange = () => {
-        if (!none.checked) return;
-        $$("[name=allergy]").forEach(box => box.checked = false);
-        $("[name=other]").value = "";
+        const picker = $("#allergens");
+        picker.style.opacity = none.checked ? ".5" : "";
+        picker.style.pointerEvents = none.checked ? "none" : "";
       };
-      $$("[name=allergy], [name=other]").forEach(input => input.oninput = () => none.checked = false);
     }
     if (step === 8) {
       const maintenance = $("[name=useMaintenance]");
@@ -220,7 +219,7 @@ export async function onboarding() {
     }
     formSubmit($("form", root), async (d) => {
       if (preference) d[preference] = values(preference);
-      if (step === 7) d.allergens = readAllergies();
+      if (step === 7 && $("[name=noAllergy]").checked) d.allergens = [];
       d.manual = d.manual === "on";
       d.useMaintenance = d.useMaintenance === "on";
       d.targets = goalValues(d);

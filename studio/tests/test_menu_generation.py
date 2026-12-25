@@ -176,6 +176,21 @@ class MenuGenerationApiTests(TestCase):
         )
 
     @mock.patch("studio.services.menu_generation.complete_json")
+    def test_prompt_distinguishes_catalog_and_raw_weights(self, complete):
+        complete.return_value = self.ai_result
+
+        response = self.start_and_wait()
+
+        self.assertEqual(response.json()["status"], "completed")
+        system_prompt = complete.call_args.args[0]
+        self.assertIn("вес продукта в состоянии", system_prompt)
+        self.assertIn("сколько граммов сухого или сырого продукта", system_prompt)
+        self.assertIn("Не выдавай вес готового продукта за вес сухого/сырого", system_prompt)
+        self.assertNotIn("Не пиши граммовки в шагах рецепта", system_prompt)
+        user_prompt = complete.call_args.args[1]
+        self.assertIn('"state"', user_prompt)
+
+    @mock.patch("studio.services.menu_generation.complete_json")
     def test_feedback_accepts_then_records_rating(self, complete):
         complete.return_value = self.ai_result
 

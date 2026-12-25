@@ -1,14 +1,15 @@
 import { $, $$, root, e, api, btn, link, errors, submit, formSubmit, fmt, id, today, shift, ds,
   keys, goalLabels, goalsFields, entryPath, toast } from "./ui.js";
 import { checked, tile, dietTiles, goalDetails } from "./tastes.js";
+import { pickerMarkup, bindPickers } from "./preferences.js";
 import { openRecipe } from "./recipe-guide.js";
-import { swipe, dishPhoto } from "./dish-cards.js";
+import { dishPhoto } from "./dish-cards.js";
 
 const steps = [
   ["Приёмы пищи", "На какие приёмы пищи составить меню?", "Выберите от двух до шести. Их названия и количество можно изменить в профиле."],
+  ["Выбор", "Добавить или исключить продукты?", "Необязательно. Нажатие на строку выбирает позицию, повторное — снимает. Исключения действуют только на это меню и не меняют профиль."],
   ["Питание", "Как вы питаетесь?", "Выбранный тип питания сохранится в профиле."],
-  ["Вкусы", "Что вам нравится?", "Свайп вправо — люблю, влево — нет. Можно использовать кнопки или стрелки. Пары оценок достаточно, они сохраняются сразу."],
-  ["Цель", "Какая у вас цель?", "Изменить её можно и в профиле."],
+  ["Цель", "Какая у вас цель?", "Выбранная цель сохранится в профиле и будет действовать в следующих меню. Если измените её здесь — она обновится и в профиле."],
   ["Напитки", "Пьёте кофе, матчу или какао?", "Выберите привычные напитки и укажите общую частоту."],
   ["Порции", "На скольких человек готовим?", "Покажем количество продуктов для всех и КБЖУ одной порции."],
   ["График", "В какие дни вы готовите?", "Выберите ближайшие дни готовки. Составим меню на один день, начиная с первой выбранной даты."],
@@ -89,7 +90,7 @@ export async function planner() {
     plan.meals.forEach(k => params.append("meal", k));
     return `<a class="ghost" href="/profile?${params}#${section}">${e(label)}</a>`;
   };
-  let page = 0, dispose, wishes = "";
+  let page = 0, dispose, wishes = "", readChoices = null;
   const mealLabels = () => plan.meals.map(k => config.meals[k]).join(" · ");
   const screens = [
     () => `<div class="food-tiles diet-tiles">${Object.entries(config.meals).map(([k,label],i) =>
@@ -98,10 +99,12 @@ export async function planner() {
       ${link("/profile?tab=tastes","Открыть в профиле","ghost small")}</div>
       ${Object.keys(config.meals).length < 2 ? link("/profile","Настроить приёмы пищи") : ""}
       ${config.latest ? btn("latest","Открыть последнее меню","outline small") : ""}`,
+    () => `${pickerMarkup("include")}${pickerMarkup("exclude")}
+      <p class="hint">Выбранные в «Добавить» продукты генератор постарается включить хотя бы в одно блюдо.
+      Исключённые продукты не попадут в это меню, но останутся в вашем профиле.</p>`,
     () => `${dietTiles(a)}
       <p class="hint">Учтём ваши ответы из анкеты. В профиле можно изменить
         ${profileLink("allergies", "аллергии и ограничения")} и ${profileLink("dislikes", "список «Не люблю»")}.</p>`,
-    () => '<div id="swipe"></div>',
     () => `<div class="food-tiles compact">${Object.entries(goalLabels).map(([v,label]) =>
       tile("goal",v,v===a.goal,"",label,"","radio")).join("")}</div><div class="stack" id="weight-options"></div>`,
     () => `${radios("hasDrinks",["Нет","Да"],plan.drinks.length?"Да":"Нет")}
@@ -118,6 +121,8 @@ export async function planner() {
     () => `<div class="plan-note stack"><b>${e(mealLabels())}</b><p>${e(a.diet)} · ${e(goalLabels[a.goal])}</p>${goalDetails({...a,menuSetup:plan})}
       <p>Взрослых — ${plan.adults}, детей — ${plan.children} · ${e(plan.budget)} в неделю</p>
       <p>Готовка — ${plan.days.map(d=>ds(d)).join(", ")} · до ${plan.repeat} раз за день</p>
+      ${plan.include?.length ? `<p>Добавить в меню: ${e(plan.include.join(", "))}</p>` : ""}
+      ${plan.exclude?.length ? `<p>Исключить в этом меню: ${e(plan.exclude.join(", "))}</p>` : ""}
       ${plan.drinks.length ? `<p>${e(plan.drinks.join(", "))} · ${e(plan.frequency)} · сахар, ложек на чашку — ${plan.sugar}</p>` : ""}</div>
       <p class="hint">Если до цели не хватит калорий, предложим перекусы или дополнительное блюдо без готовки. Их можно заменить или убрать.</p>
       <h3>Дневные ориентиры КБЖУ</h3>${goalsFields(plan.targets?.kcal ? plan.targets : config.targets)}
@@ -127,6 +132,10 @@ export async function planner() {
   ];
   function read(d) {
     if (page === 0) plan.meals = checked("meals");
+    if (page === 1 && readChoices) {
+      plan.include = readChoices("include");
+      plan.exclude = readChoices("exclude");
+    }
     if (page === 4) {
       plan.drinks = d.hasDrinks === "Да" ? checked("drinks") : [];
       plan.frequency = d.frequency;
@@ -163,10 +172,7 @@ export async function planner() {
     };
     if ($("#fast")) $("#fast").onclick = () => { form.dataset.fast = "yes"; form.requestSubmit(); };
     if ($("#latest")) $("#latest").onclick = () => showJob(config.latest);
-    if (n===2) {
-      dispose = swipe(a, empty => show(empty && backwards ? 1 : 3));
-      if (!dispose) return;
-    }
+    if (n===1) readChoices = bindPickers({...a, include:plan.include || [], exclude:plan.exclude || []});
     if (n===3) bindWeight(a,plan);
     if (n===4) {
       const sync = () => $("#cups").hidden = checked("hasDrinks")[0] === "Нет";
@@ -186,8 +192,8 @@ export async function planner() {
       delete form.dataset.fast;
       read(d);
       if (n===0 && (plan.meals.length<2 || plan.meals.length>6)) throw Error("Выберите от двух до шести приёмов пищи.");
-      if (n===1 || n===3) {
-        const updates = n===1 ? {diet:d.diet} : {goal:d.goal, weightGoal:d.track ? +d.weightGoal : null, pace:+d.pace};
+      if (n===2 || n===3) {
+        const updates = n===2 ? {diet:d.diet} : {goal:d.goal, weightGoal:d.track ? +d.weightGoal : null, pace:+d.pace};
         const response = await api("/api/profile",{action:"tastes", ...updates});
         Object.assign(a,response.answers);
         if (n===3) {
@@ -198,12 +204,13 @@ export async function planner() {
       if (n===4 && d.hasDrinks==="Да" && !plan.drinks.length) throw Error("Отметьте хотя бы один напиток.");
       if (n===6 && !plan.days.length) throw Error("Выберите день готовки.");
       if (n<7) return show(fast ? 7 : n+1);
-      await api("/api/profile",{action:"menuSetup",setup:plan});
-      const job = await api("/api/menu/generate",{requestId:id(), meals:plan.meals, targets:plan.targets, preferences:wishes});
+      const {include = [], exclude = [], ...setup} = plan;
+      await api("/api/profile",{action:"menuSetup",setup});
+      const job = await api("/api/menu/generate",{requestId:id(), meals:plan.meals, targets:plan.targets, preferences:wishes, include, exclude});
       await showJob(job.id);
     });
   }
-  show(returning.length ? 1 : 0);
+  show(returning.length ? 2 : 0);
 }
 
 function snackMarkup({menu, accepted}) {
@@ -346,18 +353,33 @@ async function showJob(jobId) {
   const box = $("#menu-result-wrap");
   const form = $("#menu-form");
   form.hidden = true;
+  const phrases = [
+    "Проверяем холодильник…",
+    "Смотрим состав блюд…",
+    "Ищем кастрюли и сковородки…",
+    "Считаем калории и БЖУ…",
+    "Сервируем тарелки…",
+  ];
   box.innerHTML = `<section class="card stack waiting" role="status"><h2>Собираем ваше меню</h2>
+    <div class="cooking-emoji" aria-hidden="true">🍳</div>
     <progress aria-label="Подбор блюд"></progress>
-    ${dishPhoto(5,"Блинчики с яблоком")}
-    <p class="hint">Пример блюда из подборки. Готовое меню появится здесь.</p></section>`;
+    <p class="hint" id="cooking-phrase" aria-live="polite">${phrases[0]}</p></section>`;
+  let phraseIndex = 0;
+  const phraseTimer = setInterval(() => {
+    phraseIndex = (phraseIndex + 1) % phrases.length;
+    const el = $("#cooking-phrase");
+    if (el) el.textContent = phrases[phraseIndex];
+  }, 2200);
   window.scrollTo(0,0);
   try {
     const result = await poll(jobId);
+    clearInterval(phraseTimer);
     box.innerHTML = resultMarkup(result);
     bindResult(result);
     $(".planner .between small").textContent = "Меню готово";
     $(".planner > progress").value = steps.length;
   } catch (err) {
+    clearInterval(phraseTimer);
     form.hidden = false;
     box.replaceChildren();
     $(".error",form).textContent = err.message;

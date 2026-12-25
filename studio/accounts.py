@@ -190,6 +190,12 @@ def personal(req):
                 answers["dislikes"] = []
                 for step in (5, 6):
                     answers.update(validate_step(step, d, answers))
+            if "nevers" in d:
+                # «Не употребляю» — строгий запрет, приоритет над вкусами.
+                answers["nevers"] = validated_strings(d.get("nevers", []))
+                banned = {x.casefold() for x in answers["nevers"]}
+                for key in ("likes", "dislikes"):
+                    answers[key] = [v for v in answers.get(key, []) if v.casefold() not in banned]
             if "diet" in d:
                 answers.update(validate_step(7, {"allergens": answers.get("allergens", []), **d}, answers))
             if "goal" in d:

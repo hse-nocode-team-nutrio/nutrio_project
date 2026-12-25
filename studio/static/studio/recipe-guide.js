@@ -84,6 +84,7 @@ export function openRecipe(meal, {count=1, target}={}) {
     <p class="hint" data-batch></p>
     <dl class="recipe-amounts">${meal.ingredients.map(item =>
       `<div><dt>${e(item.name)}${meal.sideId === item.foodId ? '<br><small class="muted">Подайте отдельно · без готовки</small>' : ""}</dt><dd></dd></div>`).join("")}</dl>
+    <p class="hint">В списке — вес продукта в состоянии из его названия: например, сухого, сырого или отварного. КБЖУ рассчитаны по этому списку. В шагах ИИ-рецепта отдельно указан ориентировочный вес сухого/сырого продукта для готовки на 1 порцию.</p>
     ${steps.length ? `<section><h3>Приготовление</h3>
       <ol class="recipe-steps">${steps.map(step=>`<li>${e(step)}</li>`).join("")}</ol></section>` : ""}
     ${sources(meal.name, video)}
