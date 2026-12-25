@@ -24,6 +24,18 @@ import {
 
 export async function photo() {
   root.innerHTML = `${head("Фотоанализ", "Загрузите снимок блюда, проверьте состав и выберите порцию.")}<div class="split"><section class="card stack"><div class="drop" id="drop">${icon("upload")}<h2>Фотография блюда</h2><p class="pointer-tip">Перетащите фото или вставьте его из буфера (⌘V / Ctrl+V)</p><p class="touch-tip">Выберите изображение из галереи</p><small>JPEG, PNG, WebP · до 8 МБ</small><img id="preview" hidden alt="Предпросмотр выбранного блюда"></div><div class="actions">${btn("choose", "Загрузить фотографию", "outline", "upload")}${btn("remove-image", "Удалить", "ghost")}<input id="file" type="file" accept="image/jpeg,image/png,image/webp" hidden></div><div class="error" id="photo-error" role="alert"></div><div class="actions">${btn("analyze", "Проанализировать блюдо", "primary")}${link(entryPath("/calculator"), "Добавить вручную", "outline")}</div></section><aside class="card stack"><img class="cover" src="/static/nutrition/spring-plate.webp" alt="Образец снимка при дневном освещении"><h2>Как снять блюдо</h2><p>Поместите тарелку целиком в кадр. Снимайте сверху при ровном свете. Вес и состав после анализа можно уточнить вручную.</p></aside></div>`;
+  if (document.body.dataset.preview === "true") {
+    const aside = $("aside",root);
+    aside.insertAdjacentHTML("beforeend", '<button class="btn outline" type="button" id="sample-analysis">Открыть пример разбора блюда</button><small>В локальном примере состав задан заранее. Можно заменить ингредиент, изменить вес и проверить нутриенты.</small>');
+    $("#sample-analysis").onclick = async () => {
+      const library = await api("/api/recipes");
+      const sample = library.recipes.find(r => r.name === "Лосось с брокколи и киноа");
+      if (!sample) return toast("Для примера нужен демонстрационный рецепт с лососем.");
+      document.onpaste = null;
+      await (await import("./kitchen.js")).calculator({photo:true, name:sample.name, portions:sample.portions,
+        ingredients:sample.ingredients, cookedWeight:sample.cookedWeight});
+    };
+  }
   let file = null,
     url = "",
     seq = 0;

@@ -1,9 +1,11 @@
+from django.conf import settings
 from django.http import HttpResponseForbidden
 from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET
 
+from studio.services.micros import DEFINITIONS
 from studio.meals import meal_options
 from studio.models import Activity
 from studio.services.common import event, profile
@@ -56,6 +58,8 @@ def screen(req, page="home", **kwargs):
         "studio/screen.html",
         {
             "page": page,
+            "micro_definitions": DEFINITIONS,
+            "preview_mode": settings.ROOT_URLCONF == "config.preview_urls",
             "title": TITLES[page],
             "public": page in PUBLIC,
             "workspace": page not in PUBLIC | {"onboarding"},

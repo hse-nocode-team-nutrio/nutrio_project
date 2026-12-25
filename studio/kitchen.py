@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 from django.core.paginator import Paginator
-from django.db.models import Exists, F, OuterRef, Prefetch, Q
+from django.db.models import Case, Exists, F, IntegerField, OuterRef, Prefetch, Q, Value, When
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
@@ -21,7 +21,9 @@ from studio.services.common import (
     profile,
     title,
 )
-from studio.services.targets import KEYS
+from studio.services.targets import KEYS, plan
+from studio.services.biotin import catalog_micros
+from studio.services import micros
 
 CATEGORIES = (
     "Мясо и птица",
@@ -36,6 +38,8 @@ CATEGORIES = (
     "Хлеб и выпечка",
     "Напитки",
     "Десерты",
+    "Готовые блюда",
+    "Фастфуд и снеки",
     "Другие продукты",
 )
 
@@ -44,20 +48,74 @@ def normalized(s):
     return s.casefold().replace("ё", "е")
 
 
+def stem(word):
+    """Отрезает окончание, чтобы «гречку», «гречка» и «гречкой» находили одно и то же."""
+    if len(word) >= 6:
+        return word[:-2]
+    if len(word) == 5:
+        return word[:-1]
+    return word
+
+
+def word_start(text_field, part):
+    """Часть слова должна стоять в начале какого-нибудь слова: «кола» не найдёт «шоколад»."""
+    cond = Q(**{f"{text_field}__startswith": part})
+    for sep in (" ", "(", "-", "«", '"'):
+        cond |= Q(**{f"{text_field}__contains": sep + part})
+    return cond
+
+
+def search(foods, q):
+    if not q:
+        return foods, False
+    # Короткие слова вроде «с», «и», «в» не помогают искать.
+    words = [w for w in q.replace(",", " ").split() if len(w) > 1][:6] or [q]
+    cond = Q()
+    for w in words:
+        cond &= word_start("detail__search_text", stem(w))
+    matched = foods.filter(cond)
+    if not matched.exists():
+        # Запасной вариант: совпадение в любом месте названия.
+        matched = foods.filter(Q(detail__search_text__contains=q) | Q(name__icontains=q))
+    foods = matched.annotate(
+        rank=Case(
+            When(detail__search_text__startswith=stem(words[0]), then=Value(0)),
+            default=Value(1),
+            output_field=IntegerField(),
+        )
+    )
+    return foods, True
+
+
 def portion(values, factor):
-    return {k: round(values[k] * factor, 8) for k in KEYS}
+    result = {k: round(values[k] * factor, 8) for k in KEYS}
+    if "micros" in values:
+        result["micros"] = micros.scale(values["micros"], factor)
+    return result
 
 
 def sum_rows(rows):
-    return {k: round(sum(row[k] for row in rows), 8) for k in KEYS}
+    result = {k: round(sum(row[k] for row in rows), 8) for k in KEYS}
+    if not rows or any("micros" in row for row in rows):
+        result["micros"] = micros.combine(row["micros"] for row in rows if "micros" in row)
+    return result
+
+
+def rows_weight(rows):
+    """Сумма весов ингредиентов: так считаем вес блюда, если готовое блюдо не взвешивали."""
+    total = sum(float(row.get("grams") or 0) for row in rows)
+    return total if total > 0 else None
 
 
 def food_dict(f):
     meta = getattr(f, "detail", None)
+    nutrients, biotin_source = catalog_micros(f, meta.micros if meta else {})
     return {
         "id": f.pk,
         "name": f.name,
         "per100": {k: float(getattr(f, k)) for k in KEYS},
+        "micros": nutrients,
+        "biotinSource": biotin_source,
         "source": f.source,
         "category": meta.category if meta else CATEGORIES[-1],
         "state": meta.state if meta else "",
@@ -83,8 +141,7 @@ def catalog(req):
         if req.GET.get("id"):
             return food_dict(get_object_or_404(foods, pk=valid_id(req.GET["id"])))
         q = normalized(req.GET.get("q", "").strip())[:120]
-        if q:
-            foods = foods.filter(Q(detail__search_text__contains=q) | Q(name__icontains=q))
+        foods, ranked = search(foods, q)
         if category := req.GET.get("category"):
             foods = foods.filter(detail__category=category)
         if req.GET.get("filter") == "favorites":
@@ -96,7 +153,8 @@ def catalog(req):
                 for row in log.ingredients
             }
             foods = foods.filter(pk__in=[i for i in recent if i])
-        page = Paginator(foods.order_by("-fav", "name", "pk"), 18).get_page(req.GET.get("page"))
+        order = ("-fav", "rank", "name", "pk") if ranked else ("-fav", "name", "pk")
+        page = Paginator(foods.order_by(*order), 18).get_page(req.GET.get("page"))
         return {
             "foods": [food_dict(f) for f in page],
             "categories": CATEGORIES,
@@ -120,12 +178,13 @@ def catalog(req):
         name = form.cleaned_data["name"]
         values = {k: form.cleaned_data[k] for k in KEYS}
         category = choice(d.get("category"), CATEGORIES)
+        nutrients = micros.clean(d.get("micros", {}))
         f, created = Food.objects.get_or_create(owner=req.user, name=name, defaults=values)
         pin = d.get("action") == "pinIngredient"
-        if not created and (not pin or any(getattr(f, k) != v for k, v in values.items())):
+        if not created and (not pin or food_dict(f)["micros"] != nutrients or any(getattr(f, k) != v for k, v in values.items())):
             raise Problem("У вас уже есть продукт с таким названием. Укажите другое название.")
         if created:
-            FoodDetail.objects.create(food=f, category=category, search_text=normalized(f.name))
+            FoodDetail.objects.create(food=f, micros=nutrients, category=category, search_text=normalized(f.name))
         if pin:
             Favorite.objects.get_or_create(user=req.user, food=f)
             f.fav = True
@@ -147,9 +206,11 @@ def composition(user, d):
         if not isinstance(row, dict):
             raise Problem("Проверьте ингредиенты.")
         grams = number(row.get("grams"), 0.01, 50000, "Вес ингредиента")
+        nutrients = {}
         if row.get("foodId") and not row.get("override"):
             f = get_object_or_404(Food.available(user).select_related("detail"), pk=valid_id(row["foodId"]))
             item = food_dict(f)
+            nutrients = item["micros"]
             name, per100, allergens, fid = f.name, item["per100"], item["allergens"], f.pk
         else:
             name, fid = title(row.get("name")), None
@@ -164,7 +225,8 @@ def composition(user, d):
                 f = get_object_or_404(
                     Food.available(user).select_related("detail"), pk=valid_id(row["foodId"])
                 )
-                allergens, fid = food_dict(f)["allergens"], f.pk
+                item = food_dict(f)
+                allergens, fid, nutrients = item["allergens"], f.pk, item["micros"]
         result.append(
             {
                 "foodId": fid,
@@ -172,7 +234,8 @@ def composition(user, d):
                 "grams": grams,
                 "per100": per100,
                 "override": bool(row.get("override")),
-                "totals": portion(per100, grams / 100),
+                "micros": nutrients,
+                "totals": {**portion(per100, grams / 100), "micros": micros.from_food(nutrients, grams)},
                 "allergens": allergens,
             }
         )
@@ -203,6 +266,7 @@ def recipe_dict(r):
         "totals": r.totals,
         "portions": r.portions,
         "cookedWeight": r.cooked_weight,
+        "dishWeight": r.cooked_weight or rows_weight(r.ingredients),
         "favorite": r.favorite,
         "revision": r.revision,
         "created": r.created.date().isoformat(),
@@ -250,6 +314,8 @@ def recipes(req):
 
 
 def log_dict(log):
+    reference = dict(log.totals)
+    reference.setdefault("micros", {"values": {}, "known": {}, "count": max(1, len(log.ingredients))})
     return {
         "id": log.pk,
         "name": log.name,
@@ -259,7 +325,7 @@ def log_dict(log):
         "amount": log.amount,
         "method": log.method,
         "reference": log.totals,
-        "totals": portion(log.totals, log.amount),
+        "totals": portion(reference, log.amount),
         "ingredients": log.ingredients,
         "revision": log.revision,
         "time": timezone.localtime(log.created).strftime("%H:%M"),
@@ -278,15 +344,26 @@ def day_data(user, day):
     for n in range(7):
         key = (start + timedelta(days=n)).isoformat()
         items = [r for r in logs if r["day"] == key]
-        week.append({"day": key, "value": sum(r["totals"]["kcal"] for r in items) if items else None})
+        week.append({"day": key, "micros": micros.combine(r["totals"]["micros"] for r in items), "value": sum(r["totals"]["kcal"] for r in items) if items else None})
     return {
         "day": day.isoformat(),
         "logs": today,
         "totals": sum_rows([r["totals"] for r in today]),
         "week": week,
-        "targets": profile(user).targets,
+        **targets_for(profile(user)),
+        "microTargets": micros.daily_targets(profile(user).micro_targets),
         "meals": meal_options(profile(user).answers, recorded_meals),
     }
+
+
+def targets_for(p):
+    """Норма для дневника. Если своя норма не сохранена, показываем оценку по анкете."""
+    if p.targets:
+        return {"targets": p.targets, "targetsSource": "profile"}
+    guess = plan(p.answers)
+    if guess:
+        return {"targets": guess, "targetsSource": "estimate"}
+    return {"targets": {}, "targetsSource": "none"}
 
 
 @endpoint("GET", "POST")
@@ -315,26 +392,37 @@ def diary(req):
                 recipe = get_object_or_404(Recipe, user=req.user, pk=valid_id(d["recipeId"]))
                 if d.get("recipeRevision") is not None and recipe.revision != d["recipeRevision"]:
                     raise Problem("Рецепт изменился. Откройте актуальную версию блюда.", 409)
+                # Если готовое блюдо не взвешивали, его вес — сумма ингредиентов.
+                dish_weight = recipe.cooked_weight or rows_weight(recipe.ingredients)
                 log = Log(
                     user=req.user,
                     name=recipe.name,
                     method="recipe",
                     ingredients=recipe.ingredients,
                     totals=portion(recipe.totals, 1 / recipe.portions),
-                    weight=recipe.cooked_weight / recipe.portions if recipe.cooked_weight else None,
+                    weight=dish_weight / recipe.portions if dish_weight else None,
                 )
             else:
                 rows, totals = composition(req.user, d)
-                weight = (
-                    number(d["weight"], 0.01, 100000, "Вес блюда")
-                    if d.get("weight") not in (None, "")
-                    else None
-                )
-                portions = number(d.get("portions", 1), 1, 200, "Порции", integer=True)
+                method = choice(d.get("method", "manual"), ("manual", "photo", "product"))
+                if method == "product":
+                    # Быстрое добавление одного продукта: только вес в граммах, без порций.
+                    if len(rows) != 1 or not rows[0]["foodId"]:
+                        raise Problem("Выберите один продукт из каталога.")
+                    weight = number(rows[0]["grams"], 1, 5000, "Вес продукта")
+                    name, portions = rows[0]["name"], 1
+                else:
+                    weight = (
+                        number(d["weight"], 0.01, 100000, "Вес блюда")
+                        if d.get("weight") not in (None, "")
+                        else rows_weight(rows)
+                    )
+                    name = title(d.get("name"))
+                    portions = number(d.get("portions", 1), 1, 200, "Порции", integer=True)
                 log = Log(
                     user=req.user,
-                    name=title(d.get("name")),
-                    method=choice(d.get("method", "manual"), ("manual", "photo")),
+                    name=name,
+                    method=method,
                     ingredients=rows,
                     totals=portion(totals, 1 / portions),
                     weight=weight / portions if weight else None,

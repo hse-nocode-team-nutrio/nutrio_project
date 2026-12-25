@@ -1,0 +1,228 @@
+[
+ {
+  "name": "Пицца Пепперони, Додо Пицца",
+  "category": "Фастфуд и снеки",
+  "state": "фастфуд",
+  "aliases": [
+   "пицца пепперони",
+   "пепперони",
+   "пицца",
+   "додо пицца",
+   "додо"
+  ],
+  "allergens": [
+   "Пшеница",
+   "Молоко"
+  ],
+  "kcal": 283.9,
+  "protein": 11.5,
+  "fat": 11.4,
+  "carbs": 31.9,
+  "source": "https://dodopizza.ru/moscow/product/pizza-pepperoni",
+  "brand": "Додо Пицца",
+  "portion": "30 см традиционное 550 г"
+ },
+ {
+  "name": "Пицца Маргарита, Додо Пицца",
+  "category": "Фастфуд и снеки",
+  "state": "фастфуд",
+  "aliases": [
+   "пицца маргарита",
+   "маргарита",
+   "пицца",
+   "додо пицца",
+   "додо"
+  ],
+  "allergens": [
+   "Пшеница",
+   "Молоко"
+  ],
+  "kcal": 235.4,
+  "protein": 9.8,
+  "fat": 7.6,
+  "carbs": 30.5,
+  "source": "https://dodopizza.ru/moscow/product/pizza-margarita",
+  "brand": "Додо Пицца",
+  "portion": "30 см традиционное 590 г"
+ },
+ {
+  "name": "Пицца Сырная, Додо Пицца",
+  "category": "Фастфуд и снеки",
+  "state": "фастфуд",
+  "aliases": [
+   "пицца сырная",
+   "сырная пицца",
+   "пицца",
+   "додо пицца",
+   "додо"
+  ],
+  "allergens": [
+   "Пшеница",
+   "Молоко"
+  ],
+  "kcal": 292.8,
+  "protein": 10.8,
+  "fat": 10.6,
+  "carbs": 36.7,
+  "source": "https://dodopizza.ru/moscow/product/syrnaya-pizza",
+  "brand": "Додо Пицца",
+  "portion": "30 см традиционное 470 г"
+ },
+ {
+  "name": "Пицца Ветчина и сыр, Додо Пицца",
+  "category": "Фастфуд и снеки",
+  "state": "фастфуд",
+  "aliases": [
+   "пицца ветчина и сыр",
+   "пицца с ветчиной",
+   "пицца",
+   "додо пицца",
+   "додо"
+  ],
+  "allergens": [
+   "Пшеница",
+   "Молоко"
+  ],
+  "kcal": 282.1,
+  "protein": 10.7,
+  "fat": 9.8,
+  "carbs": 35.9,
+  "source": "https://dodopizza.ru/moscow/product/ham-and-cheese",
+  "brand": "Додо Пицца",
+  "portion": "30 см традиционное 480 г"
+ },
+ {
+  "name": "Пицца Гавайская, Додо Пицца",
+  "category": "Фастфуд и снеки",
+  "state": "фастфуд",
+  "aliases": [
+   "пицца гавайская",
+   "гавайская пицца",
+   "пицца",
+   "додо пицца",
+   "додо"
+  ],
+  "allergens": [
+   "Пшеница",
+   "Молоко"
+  ],
+  "kcal": 246.8,
+  "protein": 10.2,
+  "fat": 7.7,
+  "carbs": 32.4,
+  "source": "https://dodopizza.ru/moscow/product/hawaiian-w-alfredo",
+  "brand": "Додо Пицца",
+  "portion": "30 см традиционное 590 г"
+ },
+ {
+  "name": "Пицца Цыпленок барбекю, Додо Пицца",
+  "category": "Фастфуд и снеки",
+  "state": "фастфуд",
+  "aliases": [
+   "пицца цыпленок барбекю",
+   "пицца барбекю",
+   "пицца",
+   "додо пицца",
+   "додо"
+  ],
+  "allergens": [
+   "Пшеница",
+   "Молоко"
+  ],
+  "kcal": 279.3,
+  "protein": 10.4,
+  "fat": 12.3,
+  "carbs": 29.7,
+  "source": "https://dodopizza.ru/moscow/product/pizza-cyplenok-barbekyu",
+  "brand": "Додо Пицца",
+  "portion": "30 см традиционное 640 г"
+ },
+ {
+  "name": "Додстер, Додо Пицца",
+  "category": "Фастфуд и снеки",
+  "state": "фастфуд",
+  "aliases": [
+   "додстер",
+   "ролл",
+   "шаурма",
+   "додо пицца",
+   "додо"
+  ],
+  "allergens": [
+   "Пшеница",
+   "Молоко"
+  ],
+  "kcal": 246.9,
+  "protein": 13.2,
+  "fat": 12.5,
+  "carbs": 20.4,
+  "source": "https://dodopizza.ru/moscow/product/dodster-metaprodukt-domik",
+  "brand": "Додо Пицца",
+  "portion": "стандартный 190 г"
+ },
+ {
+  "name": "Картофель из печи, Додо Пицца",
+  "category": "Фастфуд и снеки",
+  "state": "фастфуд",
+  "aliases": [
+   "картофель из печи",
+   "картофель",
+   "картошка",
+   "додо пицца",
+   "додо"
+  ],
+  "allergens": [],
+  "kcal": 218.2,
+  "protein": 3.8,
+  "fat": 6.9,
+  "carbs": 35.2,
+  "source": "https://dodopizza.ru/moscow/product/kartoshka",
+  "brand": "Додо Пицца",
+  "portion": "средняя 80 г"
+ },
+ {
+  "name": "Куриные наггетсы, Додо Пицца",
+  "category": "Фастфуд и снеки",
+  "state": "фастфуд",
+  "aliases": [
+   "куриные наггетсы",
+   "наггетсы",
+   "додо пицца",
+   "додо"
+  ],
+  "allergens": [
+   "Пшеница"
+  ],
+  "kcal": 286.0,
+  "protein": 13.0,
+  "fat": 15.6,
+  "carbs": 23.4,
+  "source": "https://dodopizza.ru/moscow/product/kurinye-naggetsy-new",
+  "brand": "Додо Пицца",
+  "portion": "5 шт 100 г"
+ },
+ {
+  "name": "Паста Карбонара, Додо Пицца",
+  "category": "Готовые блюда",
+  "state": "второе блюдо",
+  "aliases": [
+   "паста карбонара",
+   "карбонара",
+   "паста",
+   "макароны",
+   "додо пицца",
+   "додо"
+  ],
+  "allergens": [
+   "Пшеница",
+   "Молоко"
+  ],
+  "kcal": 264.5,
+  "protein": 9.7,
+  "fat": 15.7,
+  "carbs": 21.1,
+  "source": "https://dodopizza.ru/moscow/product/pasta-karbonara",
+  "brand": "Додо Пицца",
+  "portion": "1 шт 290 г"
+ }
+]
