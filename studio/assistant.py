@@ -34,10 +34,15 @@ NEUTRAL = {
 }
 
 
+def _photo_throttle(user_id):
+    if os.getenv("PHOTO_UNLIMITED", "").strip() != "1":
+        throttle(f"photo:{user_id}", 10, 3600)
+
+
 @endpoint("POST")
 def analyze(req):
     raw = photo.clean_photo(req.FILES.get("image"))
-    throttle(f"photo:{req.user.pk}", 10, 3600)
+    _photo_throttle(req.user.pk)
     event(req.user, "photo_analysis_started")
     try:
         result = photo.recognize(raw)
@@ -52,7 +57,7 @@ def analyze(req):
 def label(req):
     from studio.services.vision import recognize_image
 
-    throttle(f"photo:{req.user.pk}", 10, 3600)
+    _photo_throttle(req.user.pk)
     image = photo.clean_photo(req.FILES.get("image"))
     result = recognize_image(image, system_prompt=(
         "Прочитай этикетку продукта. Верни JSON с полями name, kcal, protein, fat, carbs. "
