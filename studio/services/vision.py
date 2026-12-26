@@ -1,18 +1,23 @@
 """Распознавание еды по фото через внешний Vision-сервис.
 
-Используется OpenAI-совместимый формат «chat completions»: его понимают
+Для PHOTO_PROVIDER=yandex используется отдельный модуль yandex_vision.
+По умолчанию используется OpenAI-совместимый формат «chat completions»: его понимают
 OpenRouter, Yandex AI Studio и многие другие сервисы. Поэтому сервис
 меняется только переменными окружения, без правки кода:
 
     PHOTO_API_URL  — адрес, например https://openrouter.ai/api/v1/chat/completions
     PHOTO_API_KEY  — ключ доступа, обязателен (передаётся как «Authorization: Bearer ...»)
     PHOTO_MODEL    — модель, которая умеет работать с изображениями
+    PHOTO_FALLBACK_MODELS — до четырёх резервных :free моделей OpenRouter через запятую
     PHOTO_TIMEOUT  — необязательно, сколько секунд ждать ответа (по умолчанию 60)
 
 Подробная инструкция: docs/photo-recognition.md
 """
 
 import base64
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from http.client import HTTPException
+from threading import BoundedSemaphore
 import json
 import logging
 import os
@@ -149,9 +154,104 @@ def parse_answer(reply) -> dict:
     return result
 
 
-def recognize_image(image: bytes, *, system_prompt=SYSTEM_PROMPT, user_prompt=USER_PROMPT) -> dict:
-    """Отправляет фото во внешний сервис и возвращает словарь для photo.validate_result()."""
+# OpenRouter can try up to three free models per request. A second, disjoint
+# group also covers stalled responses and content that fails local validation.
+_ROUTE_DELAY = 14.0
+_ROUTE_DEADLINE = 48.0
+_ROUTE_BUSY = "Распознавание временно занято. Попробуйте позже или введите данные вручную."
+_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="photo")
+_slots = BoundedSemaphore(6)
+
+
+class _StopRouting(Problem):
+    """Retrying with a different model cannot fix account or input errors."""
+
+
+def _submit(fn, *args):
+    if not _slots.acquire(blocking=False):
+        return None
+    try:
+        job = _pool.submit(fn, *args)
+    except Exception:
+        _slots.release()
+        raise
+    job.add_done_callback(lambda _: _slots.release())
+    return job
+
+
+def _routed_image(models, timeout, send):
+    # A socket timeout alone doesn't bound a response with intermittent data.
+    deadline = time.monotonic() + min(_ROUTE_DEADLINE, timeout)
+    groups = [models[:3], models[3:]] if len(models) > 3 else [[models[0]], models[1:]]
+    pending, failures = set(), []
+    try:
+        for i, group in enumerate(groups):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            job = _submit(send, group, left)
+            if job is not None:
+                pending.add(job)
+            until = deadline if i else min(deadline, time.monotonic() + min(_ROUTE_DELAY, left / 2))
+            while pending:
+                done, pending = wait(pending, max(0, until - time.monotonic()), return_when=FIRST_COMPLETED)
+                if not done:
+                    break
+                for finished in done:
+                    try:
+                        return finished.result()
+                    except _StopRouting:
+                        raise
+                    except Problem as exc:
+                        failures.append(exc.status)
+                        logger.warning("Photo route failed: status=%s", exc.status)
+        logger.warning("Photo routes exhausted: statuses=%s pending=%s", failures, len(pending))
+        if failures and not pending and all(status == 429 for status in failures):
+            raise Problem("Бесплатные модели сейчас перегружены. Попробуйте позже или введите данные вручную.", 429)
+        raise Problem(_ROUTE_BUSY, 503)
+    finally:
+        for job in pending:
+            job.cancel()
+
+
+def recognize_image(image: bytes, *, system_prompt=SYSTEM_PROMPT, user_prompt=USER_PROMPT, validate=None) -> dict:
+    provider = os.getenv("PHOTO_PROVIDER", "default").strip().lower()
+    if provider == "yandex":
+        from studio.services import yandex_vision
+
+        return yandex_vision.recognize(
+            image, validate=validate, system_prompt=system_prompt, user_prompt=user_prompt
+        )
+    if provider not in ("", "default"):
+        raise Problem("Неизвестный сервис распознавания.", 503)
     url, key, model, timeout = _settings()
+    fallback = os.getenv("PHOTO_FALLBACK_MODELS", "").strip()
+    if not fallback:
+        result = _request_image(url, key, image, [model], timeout, system_prompt, user_prompt)
+        return validate(result) if validate else result
+
+    models = list(dict.fromkeys([model] + [v.strip() for v in fallback.split(",") if v.strip()]))
+    if (url != "https://openrouter.ai/api/v1/chat/completions" or not 2 <= len(models) <= 5
+            or not all(re.fullmatch(r"[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+:free", m) for m in models)):
+        raise Problem("Проверьте настройки бесплатных моделей распознавания.", 503)
+
+    def send(group, seconds):
+        result = _request_image(url, key, image, group, seconds, system_prompt, user_prompt)
+        if validate:
+            return validate(result)
+        if not any(k in result for k in ("kcal", "protein", "fat", "carbs", "micros")):
+            raise Problem("Ответ не содержит полей этикетки.", 502)
+        return result
+
+    return _routed_image(models, timeout, send)
+
+
+def _request_image(url, key, image, models, timeout, system_prompt, user_prompt):
+    payload = build_payload(image, models[0], system_prompt, user_prompt)
+    if len(models) > 1:
+        del payload["model"]
+        payload["models"] = models
+
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json",
@@ -159,7 +259,7 @@ def recognize_image(image: bytes, *, system_prompt=SYSTEM_PROMPT, user_prompt=US
     }
     request = Request(
         url,
-        data=json.dumps(build_payload(image, model, system_prompt, user_prompt), ensure_ascii=False).encode("utf-8"),
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
         headers=headers,
         method="POST",
     )
@@ -168,6 +268,13 @@ def recognize_image(image: bytes, *, system_prompt=SYSTEM_PROMPT, user_prompt=US
             raw = response.read(MAX_RESPONSE + 1)
     except HTTPError as error:
         if error.code == 429:
+            try:
+                info = json.loads(error.read(4096)).get("error") or {}
+                source = (info.get("metadata") or {}).get("provider_name")
+                if not source and "day" in str(info.get("message", "")).lower():
+                    raise _StopRouting("Дневной лимит распознавания исчерпан. Введите данные вручную.", 429)
+            except (ValueError, AttributeError, OSError):
+                pass
             raise Problem("Превышен лимит запросов к сервису распознавания. Попробуйте позже.", 429)
         if error.code in (401, 403):
             try:
@@ -175,10 +282,12 @@ def recognize_image(image: bytes, *, system_prompt=SYSTEM_PROMPT, user_prompt=US
             except Exception:
                 details = ""
             if "region" in details or "location" in details or "country" in details:
-                raise Problem("Сервис распознавания недоступен из региона сервера.", 502)
-            raise Problem("Сервис распознавания отклонил ключ доступа. Проверьте PHOTO_API_KEY.", 502)
+                raise _StopRouting("Сервис распознавания недоступен из региона сервера.", 502)
+            raise _StopRouting("Сервис распознавания отклонил ключ доступа. Проверьте PHOTO_API_KEY.", 502)
+        if error.code in (400, 402, 413, 422):
+            raise _StopRouting("Сервис отклонил запрос распознавания.", 502)
         raise Problem("Сервис распознавания не смог обработать фотографию.", 502)
-    except (URLError, TimeoutError, OSError):
+    except (URLError, TimeoutError, OSError, HTTPException):
         raise Problem("Сервис распознавания временно недоступен. Повторите запрос.", 502)
 
     if len(raw) > MAX_RESPONSE:
@@ -189,7 +298,10 @@ def recognize_image(image: bytes, *, system_prompt=SYSTEM_PROMPT, user_prompt=US
         logger.warning("Vision provider returned invalid JSON (%s bytes)", len(raw))
         raise Problem("Сервис распознавания вернул некорректный JSON.", 502)
     try:
-        return parse_answer(reply)
+        result = parse_answer(reply)
+        if isinstance(reply, dict) and reply.get("model") in models:
+            logger.info("Photo response from %s", reply["model"])
+        return result
     except Problem:
         logger.warning("Vision provider returned unexpected format (%s bytes)", len(raw))
         raise

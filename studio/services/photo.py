@@ -85,5 +85,4 @@ def validate_result(data):
 
 
 def recognize(image):
-    result = recognize_image(image)
-    return validate_result(result)
+    return recognize_image(image, validate=validate_result)
